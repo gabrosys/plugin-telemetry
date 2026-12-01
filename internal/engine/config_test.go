@@ -862,6 +862,37 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
 	})
 
+	It("reloads the same input again a debounce after a reload panics, with no change notification", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
+		h.cfg.set(func() {
+			h.cfg.doc = strings.Replace(h.cfg.doc, "defaultInterval: 30s", "defaultInterval: 31s", 1)
+			// The digest reads the source first; the load reads it second.
+			h.cfg.readPanics = map[string]int{"/mem/queries.yaml": h.cfg.reads["/mem/queries.yaml"] + 2}
+		})
+		h.change()
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+		Eventually(func() bool { return h.debounceTimers() > h.cfg.settingsCalls()-1 }).Should(BeTrue())
+		h.clk.Step(engine.Debounce)
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(2))
+	})
+
+	It("retries a reload that panics every time once per debounce and logs the panic once", func() {
+		h := run(func(url string) *memConfig {
+			c := newMemConfig(httpSettings(url), httpFiles())
+			c.panics = 100
+			return c
+		}, unreachable)
+		Eventually(h.cfg.settingsCalls).Should(Equal(1))
+		for i := 1; i <= 3; i++ {
+			Eventually(h.debounceTimers).Should(Equal(i))
+			h.clk.Step(engine.Debounce)
+			Eventually(h.cfg.settingsCalls).Should(Equal(i + 1))
+		}
+		Consistently(h.cfg.settingsCalls, 200*time.Millisecond).Should(Equal(4))
+		Expect(h.logged("recovered from a panic")).To(Equal(1))
+	})
+
 	It("runs the next facts round after factsWait(1) when a round panics, and keeps handling events", func() {
 		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) },
 			func(_ context.Context, round int) (planner.Facts, error) {

@@ -4,6 +4,8 @@
 
 Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list.
 
+Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_timestamp` and its cache metrics `cnpg_cache_hits` and `cnpg_cache_miss`, which describe its 30 s query cache; `cnpg_otel_query_runs_total` and `cnpg_otel_query_last_success_timestamp_seconds` cover the same ground per query. CNPG's `process_*` metrics have no counterpart. In place of its `go_*` metrics, the sidecar exports its own Go runtime metrics under their OpenTelemetry names (`go.*`). The sidecar's sessions show in `pg_stat_activity` with `application_name` `cnpg_otel_engine`.
+
 | Name | Instrument | Unit | Attributes | Description |
 |---|---|---|---|---|
 | `cnpg_otel_query_runs_total` | counter | `{run}` | `query`, `database`, `outcome` | Query runs by outcome (ok, error, timeout, skipped, capped, denied). |

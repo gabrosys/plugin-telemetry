@@ -46,7 +46,7 @@ var SelfMeasuring = []string{
 	"cnpg_collector_last_collection_error", "cnpg_collector_collection_duration_seconds",
 }
 
-// queryCache maps CNPG's query-cache metrics (metrics/collector.go:353-377 at v1.30.2) to our nearest equivalent.
+// queryCache maps CNPG's query-cache metrics (metrics/collector.go:352-376 at v1.30.2) to our nearest equivalent.
 var queryCache = map[string]string{
 	"cnpg_cache_hits":            "none",
 	"cnpg_cache_miss":            "none",

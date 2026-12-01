@@ -56,7 +56,7 @@ const (
 	fencedFrozen = "fenced-frozen"
 	// primaryOnlyOnStandby: CNPG sets sync_replicas{observed} and the backup timestamps only on a primary
 	// (v1.30.2 pkg/management/postgres/webserver/metricserver/pg_collector.go:445-457) and
-	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1014-1020).
+	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1034-1040).
 	primaryOnlyOnStandby = "primary-only-on-standby"
 )
 

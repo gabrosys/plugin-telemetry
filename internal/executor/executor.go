@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"runtime/debug"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -19,6 +18,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/safe"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
@@ -90,17 +90,20 @@ func Classify(err error) selfmetrics.Outcome {
 // Run executes job and never panics; a panic becomes an error result.
 func (e *Executor) Run(ctx context.Context, job planner.Job) (res Result) {
 	res = Result{Job: job, Started: e.clk.Now(), Dropped: map[queries.DropReason]int{}}
-	defer func() {
-		if r := recover(); r != nil {
-			res.Outcome = selfmetrics.OutcomeError
-			res.Err = fmt.Errorf("panic in query %s on %s: %v", job.Query, job.Database, r)
-			res.Samples = nil
-			logCleanup(ctx, job, "recover a panic in a run", res.Err, "stack", string(debug.Stack()))
-		}
-		res.Duration = e.clk.Since(res.Started)
-	}()
+	defer func() { res.Duration = e.clk.Since(res.Started) }()
 
-	if pastDeadline, err := e.run(ctx, job, &res); err != nil {
+	var (
+		pastDeadline bool
+		err          error
+	)
+	site := "query " + job.Query + " on " + job.Database
+	if safe.Call(log.FromContext(ctx).GetLogger(), site, func() { pastDeadline, err = e.run(ctx, job, &res) }) {
+		res.Outcome = selfmetrics.OutcomeError
+		res.Err = fmt.Errorf("panic in %s", site)
+		res.Samples = nil
+		return res
+	}
+	if err != nil {
 		res.Outcome = Classify(err)
 		if res.Outcome != selfmetrics.OutcomeTimeout && pastDeadline {
 			res.Outcome = selfmetrics.OutcomeTimeout

@@ -26,6 +26,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/safe"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -430,15 +431,21 @@ var _ = Describe("Executor", func() {
 		Expect(res.Samples).To(BeNil())
 	})
 
-	It("recovers a panic in a run, logs its stack and reports error", func(ctx SpecContext) {
+	It("recovers a panic in a run, logs its stack at the default level once and reports error", func(ctx SpecContext) {
+		safe.Reset()
+		DeferCleanup(safe.Reset)
 		var out []string
-		logger := funcr.New(func(_, args string) { out = append(out, args) }, funcr.Options{Verbosity: 1})
+		logger := funcr.New(func(_, args string) { out = append(out, args) }, funcr.Options{})
 		logCtx := ctrllog.IntoContext(ctx, logger)
 
 		res := exec.Run(logCtx, planner.Job{Query: "broken", Database: "postgres"})
 		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeError))
-		Expect(res.Err).To(HaveOccurred())
-		Expect(out).To(ContainElement(And(ContainSubstring(`"stack"=`), ContainSubstring(`"query"="broken"`))))
+		Expect(res.Err).To(MatchError(ContainSubstring("panic")))
+		Expect(out).To(ConsistOf(And(ContainSubstring(`"stack"=`), ContainSubstring("broken"))))
+
+		res = exec.Run(logCtx, planner.Job{Query: "broken", Database: "postgres"})
+		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeError))
+		Expect(out).To(HaveLen(1), "a second panic at the same site logs nothing")
 	})
 
 	It("does not cut a slow connect at the interval", func(ctx SpecContext) {

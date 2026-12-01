@@ -55,6 +55,7 @@ type memConfig struct {
 	watchErr    []error         // returned at once by the next Watch calls, one each
 	panics      int             // the next Settings calls that panic
 	readPanics  map[string]int  // per file, the read, counted from 1, that panics
+	readsPanic  map[string]int  // per file, the read, counted from 1, from which every second read panics
 	watchPanics int             // the next Watch calls that panic
 	watches     int             // Watch calls
 	watched     func() []string // the files Watch was given
@@ -94,6 +95,9 @@ func (c *memConfig) ReadFile(name string) ([]byte, error) {
 	defer c.mu.Unlock()
 	c.reads[name]++
 	if c.reads[name] == c.readPanics[name] {
+		panic("read broke")
+	}
+	if from, ok := c.readsPanic[name]; ok && c.reads[name] >= from && (c.reads[name]-from)%2 == 0 {
 		panic("read broke")
 	}
 	if err := c.fileErrs[name]; err != nil {
@@ -891,6 +895,29 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		}
 		Consistently(h.cfg.settingsCalls, 200*time.Millisecond).Should(Equal(4))
 		Expect(h.logged("recovered from a panic")).To(Equal(1))
+	})
+
+	It("counts a reload that panics as an error, not ok", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
+		ok := map[string]string{"source": "mem", "outcome": "ok"}
+		failed := map[string]string{"source": "mem", "outcome": "error"}
+		h.advance(h.has("cnpg_otel_config_loads_total", ok, 1))
+		n := h.cfg.settingsCalls()
+		h.cfg.set(func() {
+			h.cfg.doc = strings.Replace(h.cfg.doc, "defaultInterval: 30s", "defaultInterval: 31s", 1)
+			// The digest reads the source first and the load second, so every load from now on panics.
+			h.cfg.readsPanic = map[string]int{"/mem/queries.yaml": h.cfg.reads["/mem/queries.yaml"] + 2}
+		})
+		h.change()
+		h.advance(func() bool { return h.cfg.settingsCalls() >= n+3 })
+		since := len(h.requests())
+		h.advance(func() bool { return len(h.requests()) > since+1 })
+
+		okLoads, _ := h.lastValue("cnpg_otel_config_loads_total", ok)
+		Expect(okLoads).To(Equal(1.0))
+		failedLoads, found := h.lastValue("cnpg_otel_config_loads_total", failed)
+		Expect(found).To(BeTrue(), "a panicking reload counts an error")
+		Expect(failedLoads).To(BeNumerically(">=", 2))
 	})
 
 	It("runs the next facts round after factsWait(1) when a round panics, and keeps handling events", func() {

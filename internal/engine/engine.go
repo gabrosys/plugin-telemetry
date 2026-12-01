@@ -245,9 +245,10 @@ func (e *engine) run(ctx context.Context) {
 	}()
 	defer e.shutdown(ctx, stopSched, schedDone, watchDone)
 
-	// A reload that panics clears the digest and runs again a debounce later on the same input.
+	// A reload that panics counts an error, clears the digest and runs again a debounce later on the same input.
 	reload := func() {
 		if safe.Call(plain, "reload", func() { e.onChange(ctx) }) {
+			e.stats.ConfigLoad(e.cfg.Name(), selfmetrics.OutcomeError, 0)
 			e.plan.digest = ""
 			e.notify()
 		}

@@ -59,7 +59,6 @@ func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, e
 // a not-ready input (ErrNotReady) also leaves the digest and the load counts alone.
 func (e *engine) reload(ctx context.Context) error {
 	r, read := e.plan, e.cfg.ReadFile
-	logger := log.FromContext(ctx)
 
 	// The settings and each file enter the digest before they are read, so a change during the load triggers another one.
 	h := sha256.New()
@@ -103,8 +102,16 @@ func (e *engine) reload(ctx context.Context) error {
 	}
 	// A failed apply keeps this digest: safe only while every apply failure depends on digested inputs. A panic clears it.
 	r.digest = d
+	err = e.load(ctx, s, cur, exporterDigest)
+	// Counted after the load, so a reload that panics counts only the error the control loop records.
 	r.stats.ConfigLoad(r.cfg.Name(), selfmetrics.OutcomeOK, 0)
+	return err
+}
 
+// load loads the sources of s, defines the queries, applies, commits and replans in place of cur.
+func (e *engine) load(ctx context.Context, s settings.Settings, cur *configuration, exporterDigest string) error {
+	r, read := e.plan, e.cfg.ReadFile
+	logger := log.FromContext(ctx)
 	if r.loader == nil {
 		r.loader = sources.NewLoader(read, s.Sources, r.cfg.Sensitive)
 	} else {

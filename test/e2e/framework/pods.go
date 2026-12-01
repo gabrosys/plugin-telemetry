@@ -35,6 +35,8 @@ var (
 	ErrInvalidReport = errors.New("invalid preflight report")
 	// ErrPodFailed is returned when a Pod run by RunPod ends in phase Failed.
 	ErrPodFailed = errors.New("pod failed")
+	// ErrImagePull is returned when a container of a Pod run by RunPod is in ImagePullBackOff.
+	ErrImagePull = errors.New("image pull failed")
 )
 
 // InstancePods returns the PostgreSQL instance Pods of a Cluster.
@@ -105,7 +107,8 @@ func DecodeReportFromLogs(logs string) (preflight.Report, error) {
 }
 
 // RunPod creates pod, waits until it ends, and returns its logs. The Pod must
-// have one container. A Pod that ends in phase Failed returns its logs and ErrPodFailed.
+// have one container. A Pod that ends in phase Failed returns its logs and ErrPodFailed;
+// a container in ImagePullBackOff returns ErrImagePull.
 func RunPod(ctx context.Context, c client.Client, cfg *rest.Config, pod *corev1.Pod) (string, error) {
 	if err := c.Create(ctx, pod); err != nil {
 		return "", fmt.Errorf("create pod %s/%s: %w", pod.Namespace, pod.Name, err)
@@ -119,6 +122,11 @@ func RunPod(ctx context.Context, c client.Client, cfg *rest.Config, pod *corev1.
 			return false, fmt.Errorf("get pod %s: %w", key, err)
 		}
 		phase = p.Status.Phase
+		for _, st := range p.Status.ContainerStatuses {
+			if w := st.State.Waiting; w != nil && w.Reason == "ImagePullBackOff" {
+				return false, fmt.Errorf("container %s: %w: %s: %s", st.Name, ErrImagePull, w.Reason, w.Message)
+			}
+		}
 
 		return phase == corev1.PodSucceeded || phase == corev1.PodFailed, nil
 	})

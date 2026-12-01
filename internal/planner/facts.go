@@ -34,7 +34,7 @@ type Facts struct {
 }
 
 // ParseVersionNum converts server_version_num to a version as CloudNativePG does:
-// 180007 is 18.0.7 (pkg/management/postgres/utils/version.go at v1.30.1).
+// 180007 is 18.0.7 (pkg/management/postgres/utils/version.go at v1.30.2).
 func ParseVersionNum(s string) (semver.Version, error) {
 	n, err := strconv.ParseUint(s, 10, 64)
 	if err != nil {
@@ -43,7 +43,7 @@ func ParseVersionNum(s string) (semver.Version, error) {
 	return *semver.New(n/10000, (n/100)%100, n%100, "", ""), nil
 }
 
-// walSegmentSizeQuery reads the setting as CloudNativePG does (metricserver/wal.go:86-88 at v1.30.1).
+// walSegmentSizeQuery reads the setting as CloudNativePG does (metricserver/wal.go:86-88 at v1.30.2).
 const walSegmentSizeQuery = "SELECT setting FROM pg_catalog.pg_settings WHERE name = 'wal_segment_size'"
 
 // errWALSegmentSize is what a wal_segment_size that is not a positive number of bytes wraps.
@@ -61,7 +61,7 @@ func parseWALSegmentSize(setting string) (float64, error) {
 // ErrSuperuser comes with Facts{Checks: {"superuser": true}} when the session role is a superuser.
 var ErrSuperuser = errors.New("the session role is a superuser")
 
-// databasesQuery is CloudNativePG's (pkg/management/postgres/metrics/collector.go:286 at v1.30.1).
+// databasesQuery is CloudNativePG's (pkg/management/postgres/metrics/collector.go:287 at v1.30.2).
 const databasesQuery = `SELECT datname, pg_catalog.has_database_privilege(datname, 'CONNECT')
 		 FROM pg_catalog.pg_database
 		 WHERE datallowconn AND NOT datistemplate`

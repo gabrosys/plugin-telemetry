@@ -27,7 +27,7 @@ const (
 	UsageDiscard Usage = "DISCARD"
 )
 
-// ColumnMapping describes one result column. Field tags follow CloudNativePG v1.30.1
+// ColumnMapping describes one result column. Field tags follow CloudNativePG v1.30.2
 // pkg/management/postgres/metrics/parser.go:51-64, plus MetricsMapping.
 type ColumnMapping struct {
 	Usage         Usage              `yaml:"usage"`
@@ -42,7 +42,7 @@ type ColumnMapping struct {
 // Mapping is one item of a query's metrics list.
 type Mapping map[string]ColumnMapping
 
-// UserQuery is one custom query. Field tags follow CloudNativePG v1.30.1
+// UserQuery is one custom query. Field tags follow CloudNativePG v1.30.2
 // pkg/management/postgres/metrics/parser.go:35-46.
 type UserQuery struct {
 	Query           string    `yaml:"query"`

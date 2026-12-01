@@ -27,10 +27,10 @@ import (
 )
 
 const (
-	// cnpgQueriesTTL is CNPG's default metricsQueriesTTL (api/v1/cluster_types.go:2460-2466 at v1.30.1).
+	// cnpgQueriesTTL is CNPG's default metricsQueriesTTL (api/v1/cluster_types.go:2465-2471 at v1.30.2).
 	cnpgQueriesTTL = 30 * time.Second
 	// cnpgDefaultMonitoring is the ConfigMap of CNPG's default queries in the Cluster's namespace, key queries
-	// (api/v1/cluster_defaults.go:36-44 at v1.30.1).
+	// (api/v1/cluster_defaults.go:36-44 at v1.30.2).
 	cnpgDefaultMonitoring = "cnpg-default-monitoring"
 	cnpgUpdated           = "cnpg_last_update_timestamp"
 	parityPoll            = 500 * time.Millisecond

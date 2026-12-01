@@ -16,7 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// failedHookMessages are the CloudNativePG v1.30.1 messages of a plugin error that fails a Cluster reconcile
+// failedHookMessages are the CloudNativePG v1.30.2 messages of a plugin error that fails a Cluster reconcile
 // (internal/controller/cluster_controller.go:247-286,403, internal/cnpi/plugin/client/lifecycle.go:133,
 // internal/controller/plugins.go:118, internal/cnpi/plugin/client/cluster.go:139).
 var failedHookMessages = []string{

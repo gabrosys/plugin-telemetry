@@ -59,7 +59,7 @@ func absent(samples []queries.Sample, name string, kv ...string) {
 	Expect(ok).To(BeFalse(), "unexpected sample %s %v", name, kv)
 }
 
-// legacyCluster is CNPG's createFakeCluster (pkg/postgres/replication/suite_test.go:37-53, v1.30.1) without cluster.Default(), which the api module lacks.
+// legacyCluster is CNPG's createFakeCluster (pkg/postgres/replication/suite_test.go:37-53, v1.30.2) without cluster.Default(), which the api module lacks.
 func legacyCluster(name string) *apiv1.Cluster {
 	primary := fmt.Sprintf("%s-1", name)
 	c := &apiv1.Cluster{}
@@ -173,7 +173,7 @@ var _ = Describe("Samples", func() {
 		Expect(seen).To(HaveLen(len(help)))
 	})
 
-	// Ported from CloudNativePG v1.30.1 api/v1/cluster_funcs.go:1087-1112 (IsReplica); the table is ours.
+	// Ported from CloudNativePG v1.30.2 api/v1/cluster_funcs.go:1087-1112 (IsReplica); the table is ours.
 	Describe("replica_mode", func() {
 		enabled, disabled := true, false
 		DescribeTable("IsReplica",
@@ -192,7 +192,7 @@ var _ = Describe("Samples", func() {
 		)
 	})
 
-	// Ported from CloudNativePG v1.30.1 api/v1/cluster_funcs_test.go:921-967, plus "not json" (pkg/utils/fencing.go:46-64).
+	// Ported from CloudNativePG v1.30.2 api/v1/cluster_funcs_test.go:921-967, plus "not json" (pkg/utils/fencing.go:46-64).
 	Describe("fencing_on", func() {
 		DescribeTable("the annotation",
 			func(annotations map[string]string, pod string, want float64) {
@@ -209,7 +209,7 @@ var _ = Describe("Samples", func() {
 		)
 	})
 
-	// CloudNativePG v1.30.1 pg_collector.go:533-551 (collectNodesUsed).
+	// CloudNativePG v1.30.2 pg_collector.go:533-551 (collectNodesUsed).
 	Describe("nodes_used", func() {
 		It("is the topology count when extracted", func() {
 			c := legacyCluster(clusterName)
@@ -223,7 +223,7 @@ var _ = Describe("Samples", func() {
 		})
 	})
 
-	// Ported from CloudNativePG v1.30.1 pkg/postgres/replication/legacy_test.go:30-100 and legacy.go:55-169, replication.go:30-37.
+	// Ported from CloudNativePG v1.30.2 pkg/postgres/replication/legacy_test.go:30-100 and legacy.go:55-169, replication.go:30-37.
 	Describe("sync_replicas", func() {
 		It("reports min, max and expected", func() {
 			c := legacyCluster(clusterName)
@@ -332,7 +332,7 @@ var _ = Describe("Samples", func() {
 		})
 	})
 
-	// CloudNativePG v1.30.1 internal/management/controller/instance_controller.go:1007-1020 (reconcileMetrics).
+	// CloudNativePG v1.30.2 internal/management/controller/instance_controller.go:1027-1040 (reconcileMetrics).
 	Describe("manual_switchover_required", func() {
 		DescribeTable("on the current primary",
 			func(primary, phase string, want float64, present bool) {
@@ -352,7 +352,7 @@ var _ = Describe("Samples", func() {
 		)
 	})
 
-	// CloudNativePG v1.30.1 pg_collector.go:489-532 (setTimestampMetric).
+	// CloudNativePG v1.30.2 pg_collector.go:489-532 (setTimestampMetric).
 	Describe("the backup timestamps", func() {
 		const when = "2026-11-15T10:00:00Z"
 		unix := float64(time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC).Unix())
@@ -390,7 +390,7 @@ var _ = Describe("Samples", func() {
 		}
 	})
 
-	// CloudNativePG v1.30.1 metricserver/wal.go:205-239 (volume_size, volume_max, getWalVolumeSize).
+	// CloudNativePG v1.30.2 metricserver/wal.go:205-239 (volume_size, volume_max, getWalVolumeSize).
 	Describe("pg_wal volume", func() {
 		It("is the volume size in bytes and in segments", func() {
 			c := legacyCluster(clusterName)

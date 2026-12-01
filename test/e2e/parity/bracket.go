@@ -37,19 +37,19 @@ const (
 	ruleSelfMeasuring = "self-measuring"
 	ruleQueryCache    = "cnpg-query-cache"
 	// ruleWALRegex: v1.30.1 counts WAL files with ^[0-9A-F]{24}, without $, so .partial and .backup files
-	// count too (pkg/management/postgres/webserver/metricserver/wal.go:147); main anchors it.
+	// count too (pkg/management/postgres/webserver/metricserver/wal.go:147); v1.30.2 and main anchor it.
 	ruleWALRegex = "v1.30.1-wal-regex"
 	ruleCNPGOnly = "cnpg-only"
 	ruleOursOnly = "ours-only"
 )
 
-// SelfMeasuring are CNPG's metrics that measure its collector (pg_collector.go:112-129,136-141 at v1.30.1).
+// SelfMeasuring are CNPG's metrics that measure its collector (pg_collector.go:112-129,136-141 at v1.30.2).
 var SelfMeasuring = []string{
 	"cnpg_collector_collections_total", "cnpg_collector_collection_errors_total",
 	"cnpg_collector_last_collection_error", "cnpg_collector_collection_duration_seconds",
 }
 
-// queryCache maps CNPG's query-cache metrics (metrics/collector.go:352-376 at v1.30.1) to our nearest equivalent.
+// queryCache maps CNPG's query-cache metrics (metrics/collector.go:353-377 at v1.30.2) to our nearest equivalent.
 var queryCache = map[string]string{
 	"cnpg_cache_hits":            "none",
 	"cnpg_cache_miss":            "none",

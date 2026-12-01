@@ -18,17 +18,17 @@ The plugin runs in `cnpg-system`, and the example collector in `otel`. Those two
 ## 1. What you need
 
 - Kubernetes 1.34 to 1.37.
-- CloudNativePG v1.30.1 and `main`.
+- CloudNativePG v1.30.2 and `main`.
 - cert-manager. It is tested with v1.21.3. The plugin's gRPC server uses mutual TLS with certificates from it.
 - Docker, to build the plugin image, and `make`.
 - `kubectl`. `make dev-up` also downloads one to `bin/kubectl-v1.37.2`.
 - An OTLP collector that the instance Pods can reach, over HTTP (4318) or gRPC (4317). HTTP is the default. With gRPC, each sidecar stays on one collector Pod, so set `max_connection_age` on the collector gateway to spread them: in the `otlp` receiver, under `protocols.grpc`, set `keepalive.server_parameters.max_connection_age`.
 
-For a local try, `make dev-up` creates a kind cluster with cert-manager and CloudNativePG. Set `CNPG_VERSION` (`v1.30.1` or `main`) and `KIND_CLUSTER` to any name; the Makefile's default is `plugin-telemetry-v1-30-1` for v1.30.1 and `plugin-telemetry-main` for `main`. The kind commands below pass both. Point kubectl at the cluster afterwards.
+For a local try, `make dev-up` creates a kind cluster with cert-manager and CloudNativePG. Set `CNPG_VERSION` (`v1.30.2` or `main`) and `KIND_CLUSTER` to any name; the Makefile's default is `plugin-telemetry-v1-30-2` for v1.30.2 and `plugin-telemetry-main` for `main`. The kind commands below pass both. Point kubectl at the cluster afterwards.
 
 ```bash
-KIND_CLUSTER=plugin-telemetry-v1-30-1
-CNPG_VERSION=v1.30.1
+KIND_CLUSTER=plugin-telemetry-v1-30-2
+CNPG_VERSION=v1.30.2
 make dev-up KIND_CLUSTER=${KIND_CLUSTER:?set KIND_CLUSTER, see section 1} CNPG_VERSION=${CNPG_VERSION:?set CNPG_VERSION, see section 1}
 kubectl config use-context kind-${KIND_CLUSTER:?set KIND_CLUSTER, see section 1}
 ```
@@ -46,7 +46,7 @@ Its endpoints are `http://collector.otel.svc:4318` and `http://collector.otel.sv
 
 The image package on ghcr is private, so you build the image and put it where your nodes can pull it. The plugin and the sidecar are one image. The plugin pins it by digest, and a tag is refused. Both steps below end with the digest reference in `bin/image-ref`. The next section reads it from there.
 
-On kind, `make kind-load` builds the image, loads it into the cluster and writes the reference. It also runs `make dev-up`, which re-applies cert-manager and CloudNativePG onto that cluster at the versions the Makefile pins (cert-manager v1.21.3, CloudNativePG v1.30.1 unless `CNPG_VERSION` says otherwise), and it pre-pulls the collector image on the nodes. Pass the same `KIND_CLUSTER` and `CNPG_VERSION` as for `make dev-up`. kind may print `not yet present on node ... loading` even for an unchanged image, which is harmless.
+On kind, `make kind-load` builds the image, loads it into the cluster and writes the reference. It also runs `make dev-up`, which re-applies cert-manager and CloudNativePG onto that cluster at the versions the Makefile pins (cert-manager v1.21.3, CloudNativePG v1.30.2 unless `CNPG_VERSION` says otherwise), and it pre-pulls the collector image on the nodes. Pass the same `KIND_CLUSTER` and `CNPG_VERSION` as for `make dev-up`. kind may print `not yet present on node ... loading` even for an unchanged image, which is harmless.
 
 ```bash
 make kind-load KIND_CLUSTER=${KIND_CLUSTER:?set KIND_CLUSTER, see section 1} CNPG_VERSION=${CNPG_VERSION:?set CNPG_VERSION, see section 1}
@@ -508,7 +508,7 @@ cmp -s bin/image-ref bin/image-ref.previous && echo "same reference: nothing to 
    done
    ```
 
-   Each Cluster then rolls its instances one at a time. The first instance rolls within seconds of the touch. Wait until no instance Pod has another sidecar image, then until the instance Pods and every touched Cluster are Ready, and show the images after the roll. The first loop gives up after 10 minutes and says so. A Cluster with `primaryUpdateStrategy: supervised` keeps its old primary until you switch over (CloudNativePG v1.30.1, `docs/src/rolling_update.md`, "Manual updates (`supervised`)": the update is suspended after the replicas, and an image change needs a switchover), so the loop gives up for it. The first loop can also end while an instance Pod is being recreated, because a missing Pod is not listed. The Ready waits after it cover that case, so run the whole block.
+   Each Cluster then rolls its instances one at a time. The first instance rolls within seconds of the touch. Wait until no instance Pod has another sidecar image, then until the instance Pods and every touched Cluster are Ready, and show the images after the roll. The first loop gives up after 10 minutes and says so. A Cluster with `primaryUpdateStrategy: supervised` keeps its old primary until you switch over (CloudNativePG v1.30.2, `docs/src/rolling_update.md`, "Manual updates (`supervised`)": the update is suspended after the replicas, and an image change needs a switchover), so the loop gives up for it. The first loop can also end while an instance Pod is being recreated, because a missing Pod is not listed. The Ready waits after it cover that case, so run the whole block.
 
    ```bash
    rolled=0

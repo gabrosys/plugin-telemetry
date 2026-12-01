@@ -22,7 +22,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
-// cnpgSyncNames is CNPG's synchronousStandbyNamesRegex (pg_collector.go:47 at v1.30.1).
+// cnpgSyncNames is CNPG's synchronousStandbyNamesRegex (pg_collector.go:47 at v1.30.2).
 var cnpgSyncNames = regexp.MustCompile(`(?:ANY|FIRST) ([0-9]+) \(.*\)`)
 
 const walSegment = 16777216
@@ -249,7 +249,7 @@ var _ = Describe("SQL built-ins", func() {
 	})
 
 	Describe("PostgreSQL 18 golden", func() {
-		// CNPG v1.30.1 probes.go:639-657, the PostgreSQL 18 branch of TryGetPgStatWAL.
+		// CNPG v1.30.2 probes.go:639-657, the PostgreSQL 18 branch of TryGetPgStatWAL.
 		const cnpgPG18 = `SELECT wal_records, wal_fpi, wal_bytes, wal_buffers_full, COALESCE(stats_reset, '-infinity')
 			FROM pg_catalog.pg_stat_wal`
 

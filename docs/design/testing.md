@@ -4,7 +4,7 @@ Tests come first for every behaviour. The tests use Ginkgo and Gomega, except th
 
 ## Unit tests
 
-- parser and validation, with golden files from CNPG's default queries at v1.30.1 and `main`, plus CNPG's own parser test cases;
+- parser and validation, with golden files from CNPG's default queries at v1.30.2 and `main`, plus CNPG's own parser test cases;
 - conversions and histograms;
 - the scheduler, with a fake clock;
 - snapshot and start-time logic;
@@ -12,7 +12,7 @@ Tests come first for every behaviour. The tests use Ginkgo and Gomega, except th
 - Role generation;
 - reload;
 - a description on every CRD property. The test reads the generated CRD YAML, so it also covers schema-only properties that no Go comment produces. It checks named properties only: an array item or a map value is described by the field that holds it, and `crd-ref-docs` renders no per-element text anyway;
-- the CRDs, loaded the way the API server builds its validators (structural schema, CEL compilation and cost limits): every fixture in `api/v1alpha1/testdata` is accepted, or rejected with its `# want:` message as its only error, and CNPG's default queries at v1.30.1 and `main` are accepted as a `MetricQuerySet` and parse to the same definitions after a round trip through the Go types (`api/v1alpha1/crd_test.go`);
+- the CRDs, loaded the way the API server builds its validators (structural schema, CEL compilation and cost limits): every fixture in `api/v1alpha1/testdata` is accepted, or rejected with its `# want:` message as its only error, and CNPG's default queries at v1.30.2 and `main` are accepted as a `MetricQuerySet` and parse to the same definitions after a round trip through the Go types (`api/v1alpha1/crd_test.go`);
 - `test/policy`: the manifests, the ClusterRole, the admission policies' match conditions and messages, the certificate chain and the CI workflows, read as files;
 - the parity comparison of `collector-metrics`, on a recorded CNPG scrape and recorded sidecar exports (`test/e2e/parity/testdata`). The recording pins the comparison logic; its values predate per-run connections.
 
@@ -46,7 +46,7 @@ Five suites (`Makefile:37`):
   - three plugin rolling restarts and one certificate renewal with no failed hook call. A failed hook call is an error that CNPG returns to its reconcile; a stale connection that CNPG retries and wins within the same reconcile doesn't count. Cost: a rarer fault might pass;
   - a Pod delete whose `postgres` container stops within 60 s ([engine.md](engine.md#execution)).
 
-The four suites that need Kubernetes run against CNPG v1.30.1 and `main`, on one kind cluster per version, the two clusters in parallel (`make e2e-matrix`, lanes in `bin/lanes/<version>`). The `plugin` suite runs its `peer` and `password` modes one after the other: each mode is an `Ordered, Serial` container (`test/e2e/plugin/plugin_test.go:277-278`), and the Makefile starts no parallel Ginkgo processes. The Kubernetes 1.34 lane of [plugin.md](plugin.md#kubernetes-versions) is a third cluster. The `main` lane installs the operator manifest at the head of `cloudnative-pg/artifacts` `main` (`hack/dev-env.sh:20-26`), so it follows CNPG `main` as it moves; the source references of this design stay at `bc0889a`.
+The four suites that need Kubernetes run against CNPG v1.30.2 and `main`, on one kind cluster per version, the two clusters in parallel (`make e2e-matrix`, lanes in `bin/lanes/<version>`). The `plugin` suite runs its `peer` and `password` modes one after the other: each mode is an `Ordered, Serial` container (`test/e2e/plugin/plugin_test.go:277-278`), and the Makefile starts no parallel Ginkgo processes. The Kubernetes 1.34 lane of [plugin.md](plugin.md#kubernetes-versions) is a third cluster. The `main` lane installs the operator manifest at the head of `cloudnative-pg/artifacts` `main` (`hack/dev-env.sh:20-26`), so it follows CNPG `main` as it moves; the source references of this design stay at `bc0889a`.
 
 `make measure` runs the specs of `test/measure`, which write the resource numbers of [resources.md](../resources.md). Its per-row figures come from a benchmark, and its shutdown time from the `resilience` suite. No change has to pass them.
 
@@ -63,7 +63,7 @@ GitHub Actions, with every action pinned by SHA:
 
 Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret. Every job has a timeout. No workflow uses `pull_request_target` or `workflow_run`, checkout never persists credentials, and `run` scripts hold no `${{ }}` expression. Only `release.yml` pushes, and only from jobs that run after release-please has created a release; release-please bumps the minor version for an incompatible change while the version is 0.x. `e2e.yml` offers the Makefile's suites and CNPG versions. `test/policy` checks all of these rules (`test/policy/workflows_test.go`).
 
-Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five on CNPG v1.30.1 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
+Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five on CNPG v1.30.2 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
 
 ## Releases
 

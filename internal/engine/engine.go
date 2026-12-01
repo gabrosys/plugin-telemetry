@@ -51,7 +51,7 @@ const (
 	// factsQuery names the facts round in errorLog.
 	factsQuery = "facts"
 
-	// upMetric and upDescription are CloudNativePG v1.30.1's (pg_collector.go:130-135), which sets no unit.
+	// upMetric and upDescription are CloudNativePG v1.30.2's (pg_collector.go:130-135), which sets no unit.
 	upMetric      = "cnpg_collector_up"
 	upDescription = "1 if PostgreSQL is up, 0 otherwise."
 )

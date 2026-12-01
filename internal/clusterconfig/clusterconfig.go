@@ -90,8 +90,8 @@ func Build(in Inputs) (settings.Settings, []string, error) {
 }
 
 // applicationDatabase returns the first non-empty database of spec.bootstrap.recovery, pg_basebackup and
-// initdb, else "postgres". Ported from CloudNativePG v1.30.1 api/v1/cluster_funcs.go:594-613 and
-// internal/management/controller/instance_controller.go:1044-1047.
+// initdb, else "postgres". Ported from CloudNativePG v1.30.2 api/v1/cluster_funcs.go:594-613 and
+// internal/management/controller/instance_controller.go:1064-1067.
 func applicationDatabase(c *apiv1.Cluster) string {
 	if b := c.Spec.Bootstrap; b != nil {
 		switch {

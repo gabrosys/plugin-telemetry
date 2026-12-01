@@ -25,7 +25,7 @@ const (
 )
 
 // CollectorUp is the collector attribute of the collection metrics: CloudNativePG's label for the
-// collection that sets cnpg_collector_up (pg_collector.go:430-436 at v1.30.1).
+// collection that sets cnpg_collector_up (pg_collector.go:430-436 at v1.30.2).
 const CollectorUp = "Collect.up"
 
 // errorTypeRejected is the error.type of data points the backend rejected.

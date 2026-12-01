@@ -35,7 +35,7 @@ type Facts struct {
 
 // Samples returns the built-ins computed outside SQL, sorted: those of c for pod (none when c is nil), and
 // postgres_version{full, cluster}. f is nil while the newest facts round failed.
-// Ported from CloudNativePG v1.30.1 (the ported code is unchanged on main bc0889a): metricserver/pg_collector.go, wal.go,
+// Ported from CloudNativePG v1.30.2 (the ported code is unchanged on main bc0889a): metricserver/pg_collector.go, wal.go,
 // controller/instance_controller.go reconcileMetrics, replication/legacy.go.
 func Samples(c *apiv1.Cluster, pod, cluster string, f *Facts) []queries.Sample {
 	var out []queries.Sample
@@ -128,7 +128,7 @@ func boolValue(b bool) float64 {
 	return 0
 }
 
-// isReplica ports Cluster.IsReplica (api/v1/cluster_funcs.go:1087-1112 at v1.30.1).
+// isReplica ports Cluster.IsReplica (api/v1/cluster_funcs.go:1087-1112 at v1.30.2).
 func isReplica(c *apiv1.Cluster) bool {
 	r := c.Spec.ReplicaCluster
 	if r == nil {

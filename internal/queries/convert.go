@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// toFloat is CloudNativePG's DBToFloat64, ported from v1.30.1 pkg/management/postgres/utils/utils.go.
+// toFloat is CloudNativePG's DBToFloat64, ported from v1.30.2 pkg/management/postgres/utils/utils.go.
 // NULL becomes NaN with ok true.
 func toFloat(t any) (float64, bool) {
 	switch v := t.(type) {
@@ -43,7 +43,7 @@ func parseFloat(s string) (float64, bool) {
 	return result, true
 }
 
-// toUint is CloudNativePG's DBToUint64, ported from v1.30.1 pkg/management/postgres/utils/utils.go.
+// toUint is CloudNativePG's DBToUint64, ported from v1.30.2 pkg/management/postgres/utils/utils.go.
 // NULL becomes 0 with ok true.
 func toUint(t any) (uint64, bool) {
 	switch v := t.(type) {
@@ -81,7 +81,7 @@ func parseUint(s string) (uint64, bool) {
 	return result, true
 }
 
-// toString is CloudNativePG's DBToString, ported from v1.30.1 pkg/management/postgres/utils/utils.go.
+// toString is CloudNativePG's DBToString, ported from v1.30.2 pkg/management/postgres/utils/utils.go.
 // NULL becomes the empty string.
 func toString(t any) (string, bool) {
 	switch v := t.(type) {
@@ -109,7 +109,7 @@ func toString(t any) (string, bool) {
 }
 
 // mappedValue is CNPG's MAPPEDMETRIC conversion (pkg/management/postgres/metrics/mappings.go:177-197
-// at v1.30.1 and main bc0889a):
+// at v1.30.2 and main bc0889a):
 // only string text found in the mapping converts.
 func mappedValue(mapping map[string]float64, in any) (float64, bool) {
 	text, ok := in.(string)
@@ -125,7 +125,7 @@ func mappedValue(mapping map[string]float64, in any) (float64, bool) {
 }
 
 // durationMillis is CNPG's DURATION conversion (pkg/management/postgres/metrics/mappings.go:199-228
-// at v1.30.1 and main bc0889a):
+// at v1.30.2 and main bc0889a):
 // Go duration text in whole milliseconds, "-1" and other text rejected.
 func durationMillis(in any) (float64, bool) {
 	var text string

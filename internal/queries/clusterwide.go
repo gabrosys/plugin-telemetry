@@ -64,7 +64,7 @@ func isClusterWide(name string) bool {
 }
 
 // IsGlob reports whether a target_databases entry is a pattern; it is CloudNativePG's isPathPattern
-// (pkg/management/postgres/metrics/collector.go:78 at v1.30.1).
+// (pkg/management/postgres/metrics/collector.go:79 at v1.30.2).
 func IsGlob(target string) bool { return globChars.MatchString(target) }
 
 // CompareLabels orders labels by key, then value.

@@ -1,6 +1,6 @@
 # Resource use
 
-Measured on kind (Kubernetes 1.37, PostgreSQL 18.7) with the commands below; each writes its numbers to `bin/measure/<name>-<cnpg>.json`. The current results ran on the code this document ships with, except the per-row figures, which ran on v0.5.0; the conversion code they measure has changed only in comments since. The runs kept as history ran on earlier code; the Environment table lists them.
+Measured on kind (Kubernetes 1.37, PostgreSQL 18.7) with the commands below; each writes its numbers to `bin/measure/<name>-<cnpg>.json`. The current results ran on v0.5.1, except the per-row figures, which ran on v0.5.0. The conversion and pool code changed after 0.5.1: `RowSamples` lost its per-column server-version check, a histogram row with an empty array exports its count and sum, a wait for a pool slot ends when the pool closes, and the series of a removed source are dropped. The figures were not rerun on that code; they will be measured again with the commands below. The runs kept as history ran on earlier code; the Environment table lists them.
 
 ## Verdicts
 
@@ -194,7 +194,7 @@ The spec `test/e2e/resilience/shutdown_test.go` deletes the Pod of a one-instanc
 | Docker server (`docker version --format '{{.Server.Version}}'`) | 29.2.1 |
 | kind node image | `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` (Kubernetes 1.37.0), kind v0.33.0 |
 | CloudNativePG, PostgreSQL | v1.30.1, 18.7 |
-| Code | The code this document ships with, for every current result except the per-row figures (v0.5.0, see the top). Runs kept as history, on earlier code: the two 64Mi runs (without and with the pooled map), the two earlier 96Mi runs, the per-row figures without the pooled map and with it alone, the 149 s and 201 s token Secret waits of earlier plugin runs, and the 182.5 s shutdown with idle sessions |
+| Code | v0.5.1 for every current result except the per-row figures, which ran on v0.5.0. The code has changed since (see the top). Runs kept as history, on earlier code: the two 64Mi runs (without and with the pooled map), the two earlier 96Mi runs, the per-row figures without the pooled map and with it alone, the 149 s and 201 s token Secret waits of earlier plugin runs, and the 182.5 s shutdown with idle sessions |
 
 ## Reproducing
 

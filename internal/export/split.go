@@ -1,8 +1,14 @@
 package export
 
-import "go.opentelemetry.io/otel/sdk/metric/metricdata"
+import (
+	"slices"
 
-// Split cuts rm into requests of at most maxPoints data points each, keeping resource and scopes.
+	"go.opentelemetry.io/otel/sdk/instrumentation"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+)
+
+// Split cuts rm into requests of at most maxPoints data points each, keeping the resource. Scopes that
+// are equal share one entry per request: the ManualReader appends a producer's scopes after its own.
 func Split(rm *metricdata.ResourceMetrics, maxPoints int) []*metricdata.ResourceMetrics {
 	if maxPoints < 1 {
 		maxPoints = 1
@@ -29,6 +35,9 @@ func Split(rm *metricdata.ResourceMetrics, maxPoints int) []*metricdata.Resource
 				}
 				take := min(n-from, maxPoints-used)
 				if scope < 0 {
+					scope = slices.IndexFunc(cur.ScopeMetrics, func(c metricdata.ScopeMetrics) bool { return sameScope(c.Scope, sm.Scope) })
+				}
+				if scope < 0 {
 					cur.ScopeMetrics = append(cur.ScopeMetrics, metricdata.ScopeMetrics{Scope: sm.Scope})
 					scope = len(cur.ScopeMetrics) - 1
 				}
@@ -43,6 +52,11 @@ func Split(rm *metricdata.ResourceMetrics, maxPoints int) []*metricdata.Resource
 	}
 
 	return out
+}
+
+// sameScope reports whether a and b are the same instrumentation scope.
+func sameScope(a, b instrumentation.Scope) bool {
+	return a.Name == b.Name && a.Version == b.Version && a.SchemaURL == b.SchemaURL && a.Attributes.Equals(&b.Attributes)
 }
 
 // pointCount counts the data points of every aggregation in metricdata v1.47.0 (data.go:47-261).

@@ -27,6 +27,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/plugin-telemetry/internal/version"
 	"github.com/gabrosys/plugin-telemetry/test/otlptest"
 )
 
@@ -62,6 +63,38 @@ var _ = Describe("The meter provider", func() {
 			}
 		}
 		Expect(queries).To(HaveLen(3000))
+	})
+})
+
+var _ = Describe("An export", func() {
+	It("exports one instrumentation scope", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, primary)
+		withBuiltin := func() (otlptest.Request, bool) {
+			for _, req := range h.requests() {
+				if len(requestPoints(req, "cnpg_collector_postgres_version")) > 0 {
+					return req, true
+				}
+			}
+			return otlptest.Request{}, false
+		}
+		h.advance(func() bool { _, ok := withBuiltin(); return ok })
+		req, _ := withBuiltin()
+
+		var scopes []string
+		var names []string
+		for _, rm := range req.Metrics.GetResourceMetrics() {
+			for _, sm := range rm.GetScopeMetrics() {
+				if sm.GetScope().GetName() != export.ScopeName {
+					continue
+				}
+				scopes = append(scopes, sm.GetScope().GetVersion())
+				for _, m := range sm.GetMetrics() {
+					names = append(names, m.GetName())
+				}
+			}
+		}
+		Expect(scopes).To(Equal([]string{version.Version}))
+		Expect(names).To(ContainElements("cnpg_collector_postgres_version", "cnpg_otel_config_info"))
 	})
 })
 

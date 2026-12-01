@@ -28,8 +28,10 @@ import (
 
 const (
 	passwordCluster = "slots-password"
+	peerCluster     = "slots-peer"
 	slotsRole       = "otel_monitor"
 	slotsSecret     = "otel-monitor" //nolint:gosec // a Secret name, not a credential
+	metricsExporter = "cnpg_metrics_exporter"
 	reservedRole    = "pg_use_reserved_connections"
 	collectorUp     = "cnpg_collector_up"
 	// reservedSlots covers the exporter's default maxConnections (4), one backend left by a broken connection and
@@ -94,7 +96,8 @@ var _ = Describe("connection slots", Ordered, func() {
 		})).To(Succeed())
 		password := framework.PasswordCluster(ns, passwordCluster, env.PostgresImage, slotsRole, slotsSecret)
 		password.Spec.Managed.Roles[0].InRoles = append(password.Spec.Managed.Roles[0].InRoles, reservedRole)
-		for _, cluster := range []*apiv1.Cluster{password} {
+		peer := framework.PeerCluster(ns, peerCluster, env.PostgresImage)
+		for _, cluster := range []*apiv1.Cluster{password, peer} {
 			cluster.Spec.PostgresConfiguration.Parameters = map[string]string{
 				"max_connections":      maxSlots,
 				"reserved_connections": reservedSlots,
@@ -107,7 +110,7 @@ var _ = Describe("connection slots", Ordered, func() {
 			}
 			Expect(c.Create(ctx, cluster)).To(Succeed())
 		}
-		for _, cluster := range []*apiv1.Cluster{password} {
+		for _, cluster := range []*apiv1.Cluster{password, peer} {
 			key := client.ObjectKeyFromObject(cluster)
 			Eventually(func(ctx context.Context) (bool, error) { return framework.ClusterReady(ctx, c, key) }).
 				WithContext(ctx).WithTimeout(clusterTimeout).WithPolling(statePoll).Should(BeTrue(), "cluster %s ready", key)
@@ -216,5 +219,7 @@ var _ = Describe("connection slots", Ordered, func() {
 		},
 		Entry("password mode, inRoles pg_monitor and pg_use_reserved_connections",
 			passwordCluster, slotsRole, false, SpecTimeout(10*time.Minute)),
+		Entry("peer mode, GRANT pg_use_reserved_connections TO cnpg_metrics_exporter",
+			peerCluster, metricsExporter, true, SpecTimeout(10*time.Minute)),
 	)
 })

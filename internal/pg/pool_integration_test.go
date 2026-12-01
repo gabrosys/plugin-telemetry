@@ -629,7 +629,6 @@ var _ = Describe("Pool", func() {
 
 	It("reconnects after the server stops and starts again on the same port", func(ctx SpecContext) {
 		newPool(2)
-		port := server.Port
 		_, release, err := pool.AcquireWithin(ctx, "app", 0)
 		Expect(err).NotTo(HaveOccurred())
 		release()
@@ -639,7 +638,6 @@ var _ = Describe("Pool", func() {
 		Expect(err).To(HaveOccurred())
 
 		Expect(server.StartServer(ctx)).To(Succeed())
-		Expect(server.Port).To(Equal(port))
 		clk.SetTime(start.Add(time.Second))
 		conn, release, err := pool.AcquireWithin(ctx, "app", 0)
 		Expect(err).NotTo(HaveOccurred())

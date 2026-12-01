@@ -293,6 +293,25 @@ var _ = Describe("RowSamples", func() {
 			Expect(samples[0].Histogram.Count).To(BeZero())
 		})
 
+		// CNPG's pq.Array scan gives an empty bucket map for '{}' and an error only for NULL
+		// (histogram.go:50-110 at v1.30.2), so the point keeps its count and sum.
+		DescribeTable("exports count and sum with no buckets when an array is empty",
+			func(bounds, counts string) {
+				d := def()
+				samples, dropped := d.RowSamples(columns, []any{"a", bounds, counts, 2.5, int64(4)}, nil, 0)
+				Expect(dropped).To(BeEmpty())
+				Expect(samples).To(HaveLen(1))
+				h := samples[0].Histogram
+				Expect(h.Bounds).To(BeEmpty())
+				Expect(h.Cumulative).To(BeEmpty())
+				Expect(h.Sum).To(Equal(2.5))
+				Expect(h.Count).To(Equal(uint64(4)))
+			},
+			Entry("empty bounds", "{}", "{3}"),
+			Entry("empty counts", "{1}", "{}"),
+			Entry("both empty", "{}", "{}"),
+		)
+
 		DescribeTable("drops the sample as a conversion failure",
 			func(values []any) {
 				d := def()
@@ -300,8 +319,6 @@ var _ = Describe("RowSamples", func() {
 				Expect(samples).To(BeEmpty())
 				Expect(dropped).To(Equal(map[queries.DropReason]int{queries.DropConversion: 1}))
 			},
-			Entry("empty bounds", []any{"a", "{}", "{3}", 1.0, int64(1)}),
-			Entry("empty counts", []any{"a", "{1}", "{}", 1.0, int64(1)}),
 			Entry("NULL bounds", []any{"a", nil, "{3}", 1.0, int64(1)}),
 			Entry("NULL counts", []any{"a", "{1}", nil, 1.0, int64(1)}),
 			Entry("malformed bounds", []any{"a", "{1,", "{3}", 1.0, int64(1)}),

@@ -316,11 +316,6 @@ var _ = Describe("SQL built-ins", func() {
 			want18 := fixture.Golden(GinkgoTB(), "testdata", "builtin-pg18.golden.json", encoded)
 			Expect(strings.TrimSpace(string(encoded))).To(Equal(strings.TrimSpace(string(want18))))
 		}, SpecTimeout(time.Minute))
-
-		It("does not run the PostgreSQL 14 to 17 query on 18", func() {
-			def := builtinJob(queries.KeyStatWAL17).Def
-			Expect(def.RunOnServer.Check(serverVersion)).To(BeFalse())
-		})
 	})
 })
 

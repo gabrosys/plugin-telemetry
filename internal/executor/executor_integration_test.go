@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-logr/logr"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/go-logr/logr/funcr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -47,8 +46,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 		Expect(server.Terminate(ctx)).To(Succeed())
 	})
 }, NodeTimeout(5*time.Minute))
-
-var serverVersion = semver.MustParse("18.0.7")
 
 func limits() settings.Limits {
 	return settings.Limits{

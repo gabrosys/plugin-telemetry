@@ -249,6 +249,41 @@ kubectl wait --for=condition=Ready pod -l cnpg.io/cluster=$CLUSTER,cnpg.io/podRo
 
 To opt in an existing Cluster, add the same `plugins` entry and the lines of its mode to the Cluster's manifest. Do not replace a `pg_hba` or `pg_ident` list that has lines of its own. After you edit an existing Cluster, `kubectl get pods -n $NS` shows the instances restart, one at a time.
 
+### Reserved connections
+
+When client sessions take every connection slot, PostgreSQL refuses the sidecar too. Its runs and its facts round fail, `cnpg_collector_up` is 0 and the SQL series stop until a slot frees. PostgreSQL can keep slots for a monitoring role. Ordinary roles cannot take the last `superuser_reserved_connections` + `reserved_connections` free slots. Roles with the privileges of the predefined role `pg_use_reserved_connections` can take all but the last `superuser_reserved_connections`, which stay for superusers. The defaults are 0 for `reserved_connections` and 3 for `superuser_reserved_connections`.
+
+Set `reserved_connections` to at least `maxConnections`, which is `spec.metrics.limits.maxConnections` of the TelemetryExporter, 4 by default. Leave room above that:
+
+- PostgreSQL counts free slots, not who holds them, so a superuser session takes a free slot of the reserve before it needs `superuser_reserved_connections`. CloudNativePG's instance manager connects as `postgres`, up to 3 connections per database.
+- A backend whose connection broke during a run can hold a slot until it exits, as with the role's `connectionLimit` ([password mode](#password-mode)).
+- In peer mode, CloudNativePG's own metrics exporter logs in as `cnpg_metrics_exporter` too. After the grant below it shares the reserve while Prometheus scrapes it, up to 3 connections per database it queries.
+
+The example below uses 8 for the default `maxConnections`. `superuser_reserved_connections` + `reserved_connections` must stay below `max_connections`, or PostgreSQL does not start. `reserved_connections` can only be set at server start. CloudNativePG accepts it in `spec.postgresql.parameters` and restarts the instances to apply it: the replicas first, then the primary, which waits for your switchover when `primaryUpdateStrategy` is `supervised`.
+
+```bash
+kubectl patch cluster.postgresql.cnpg.io $CLUSTER -n $NS --type merge \
+  -p '{"spec":{"postgresql":{"parameters":{"reserved_connections":"8"}}}}'
+```
+
+Then give the sidecar's role the privileges of `pg_use_reserved_connections`.
+
+- Password mode: add `pg_use_reserved_connections` to `inRoles` of the managed role, next to `pg_monitor`. CloudNativePG applies `inRoles` with `GRANT` and `REVOKE`, so it revokes a membership you grant by hand to a managed role.
+- Peer mode: CloudNativePG refuses managed roles whose names start with `cnpg_`, so grant it once by hand on the primary. CloudNativePG creates `cnpg_metrics_exporter` and keeps its attributes and its `pg_monitor` membership, but never revokes another membership. The grant is in the catalog, so it reaches the replicas and survives a failover.
+
+```bash
+PRIMARY=$(kubectl get cluster.postgresql.cnpg.io $CLUSTER -n $NS -o jsonpath='{.status.currentPrimary}')
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -c 'GRANT pg_use_reserved_connections TO cnpg_metrics_exporter'
+```
+
+Check both on the primary. Use your role's name in password mode. The commands print `8` and `t`.
+
+```bash
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -Atc 'SHOW reserved_connections'
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -Atc \
+  "SELECT pg_has_role('cnpg_metrics_exporter', 'pg_use_reserved_connections', 'USAGE')"
+```
+
 ## 5. Check that it works
 
 Repeat this section for each Cluster, with `CLUSTER=<name>` set first. The per-Pod commands below name `$CLUSTER-1`. Repeat them for each instance Pod (`$CLUSTER-2` and so on). The plugin reports in the Cluster's status. CloudNativePG asks for it at the end of a reconcile, so it can take a few seconds to appear.
@@ -331,6 +366,7 @@ kubectl annotate cluster.postgresql.cnpg.io $CLUSTER -n $NS runbook.telemetry.ga
 | No `otel-metrics` container in the instance Pods | `problems` has `auth "<value>" is invalid: no sidecar is injected`. An invalid `auth` also removes the Cluster's identity objects until it is fixed. | Set `auth` to `peer` or `password`, or leave it out for `peer`. The instances roll once to gain the sidecar. |
 | Peer mode: `peer mode needs the pg_ident line "cnpg_metrics_exporter nobody cnpg_metrics_exporter"` | The status shows the problem at once. Every run opens a new connection, so within one query interval the sidecar logs `"msg":"gather facts"` with `FATAL: Peer authentication failed for user "cnpg_metrics_exporter" (SQLSTATE 28000)` in `error`, and `cnpg_collector_up` is 0. | Add the line to `spec.postgresql.pg_ident`. PostgreSQL reloads and no Pod restarts. The sidecar retries after 1 s, 2 s, 4 s and so on, at most every plan interval (30 s by default), so it logs `gathered facts again` within one interval of PostgreSQL loading the line. In a test, the sidecar had been failing for about 2 minutes, so the wait was at the 30 s cap, and it recovered about 30 s after the patch. |
 | Password mode: `password mode needs the passwordSecret parameter`, `no managed role uses passwordSecret "<name>" with login and pg_monitor`, `pg_hba has no line for role "<role>" from 127.0.0.1/32` (or `::1/128`), or `pg_hba has no reject line for role "<role>"` | The status is the only place these appear. They list what the Cluster spec lacks. | Add the parameter, the managed role (with `login: true` and `pg_monitor` in `inRoles`) or the `pg_hba` lines from [section 4](#password-mode). |
+| `cnpg_collector_up` is 0 and the SQL series stop while client sessions hold every connection slot | The sidecar logs `gather facts` with `remaining connection slots are reserved` or `too many clients already` (SQLSTATE 53300) in `error`. | Reserve slots for the sidecar's role ([reserved connections](#reserved-connections)). |
 | `cnpg_otel_check{check="superuser"}` is 1 | `cnpg_collector_up` is not reported, and no query runs. The sidecar logs `query failed` with `"query":"facts"`, `"outcome":"denied"` and the error `the session role is a superuser: <role>; no query runs until the role is not a superuser`. | The sidecar must log in as a role that is not a superuser. In password mode, check the `username` in the Secret that `passwordSecret` names, and the managed role ([section 4](#password-mode)). |
 | `cnpg_otel_query_runs_total` has `outcome="denied"` | `cnpg_otel_check{check="pg_monitor"}` is 0 when the role is not in `pg_monitor`. The sidecar logs `query failed` with `"outcome":"denied"`. PostgreSQL reports it as SQLSTATE 42501. | Put the role in `pg_monitor`. In password mode that is `inRoles` of the managed role. If `pg_monitor` is held, the query reads something `pg_monitor` cannot, so change the query. |
 | Exports fail | `cnpg_otel_exports_total{outcome="error"}` rises. The sidecar logs `export metrics` with an `error.type`: `timeout`, `_OTHER`, `request_too_large`, an HTTP status such as `401` or a gRPC code such as `Unavailable`. A partly accepted export logs `export partially rejected`. The log says `export recovered` once exports work again. | Check from the Cluster's namespace that the endpoint resolves and answers, that no NetworkPolicy blocks it, and that `exporter.endpoint`, protocol and credentials match the collector. |

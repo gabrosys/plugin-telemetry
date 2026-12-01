@@ -47,7 +47,7 @@ type replanner struct {
 
 	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
 	planned   map[snapshot.Key]string // the fingerprint of each planned job
-	sensitive map[string]bool         // the planned queries from a source cfg marks sensitive
+	sensitive map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
 }
 
 func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {

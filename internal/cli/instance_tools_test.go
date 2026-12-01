@@ -112,6 +112,13 @@ var _ = Describe("instance validate", func() {
 		Expect(out).NotTo(ContainSubstring("error "))
 	})
 
+	It("reports a disabled query as a warning", func() {
+		out, err := execute(context.Background(), "instance", "validate", "--config", testdata("engine-disabled.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("warning " + testdata("queries-disabled.yaml") + " empty: disabled: query is empty\n"))
+		Expect(out).NotTo(ContainSubstring("error "))
+	})
+
 	It("fails on invalid settings", func() {
 		out, err := execute(context.Background(), "instance", "validate", "--config", testdata("engine-invalid.yaml"))
 		Expect(err).To(HaveOccurred())

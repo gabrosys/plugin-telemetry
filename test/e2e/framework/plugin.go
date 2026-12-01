@@ -60,9 +60,13 @@ func PeerCluster(namespace, name, image string) *apiv1.Cluster {
 }
 
 // PasswordCluster adds the plugin with auth=password, the managed role (login, inRoles pg_monitor,
-// passwordSecret) and pg_hba lines for 127.0.0.1/32 and ::1/128 with scram-sha-256, then "all reject".
+// passwordSecret), pg_hba lines for 127.0.0.1/32 and ::1/128 with scram-sha-256, then "all reject", and a
+// bootstrap GRANT of CONNECT on app and postgres to pg_monitor, which CNPG 1.31 revokes from PUBLIC.
 func PasswordCluster(namespace, name, image, role, passwordSecret string) *apiv1.Cluster {
 	cluster := NewCluster(namespace, name, image)
+	cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{InitDB: &apiv1.BootstrapInitDB{
+		PostInitApplicationSQL: []string{"GRANT CONNECT ON DATABASE app, postgres TO pg_monitor"},
+	}}
 	cluster.Spec.Plugins = []apiv1.PluginConfiguration{{
 		Name:       metadata.PluginName,
 		Parameters: map[string]string{"auth": "password", "passwordSecret": passwordSecret},

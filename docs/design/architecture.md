@@ -130,10 +130,10 @@ There are two connection modes, chosen per Cluster with the `auth` plugin parame
 | Database role | `cnpg_metrics_exporter`: `pg_monitor` only, no password, created by CNPG 1.29.1 and later | A dedicated role with `pg_monitor` only, which the user declares in `spec.managed.roles` with a password Secret |
 | Connection | Unix socket, through a read-only subPath mount of `/controller/run`, with peer authentication | TCP to `127.0.0.1`, with a SCRAM password |
 | Sidecar OS user | A fixed UID different from the `postgres` container's, which must exist in the operand image's `/etc/passwd`: 65534, `nobody` | Inherited from the Pod; the plugin doesn't set it |
-| What the user adds to the Cluster | One `spec.postgresql.pg_ident` line: `cnpg_metrics_exporter nobody cnpg_metrics_exporter` | The managed role, plus `spec.postgresql.pg_hba` lines that allow the role only from `127.0.0.1` and `::1` and reject it from anywhere else |
+| What the user adds to the Cluster | One `spec.postgresql.pg_ident` line: `cnpg_metrics_exporter nobody cnpg_metrics_exporter` | The managed role, plus `spec.postgresql.pg_hba` lines that allow the role only from `127.0.0.1` and `::1` and reject it from anywhere else. On CNPG v1.31.0-rc1 and `main`, also a grant of `CONNECT` on the databases the sidecar reads, since new databases no longer grant it to `PUBLIC` (v1.31.0-rc1 `docs/src/installation_upgrade.md:381-405`; [runbook.md](../runbook.md#password-mode)) |
 | Why this mode | No secret anywhere | On OpenShift, CRI-O writes only each container's own random UID into that container's `/etc/passwd`. PostgreSQL can't resolve a different sidecar UID, so peer authentication fails |
 
-The plugin can't add the `pg_ident` line, the `pg_hba` lines or the managed role itself, because CNPG never calls plugins to change a Cluster. The user adds them. The plugin sees the Cluster spec in every request, so its status reports when they are missing.
+The plugin can't add the `pg_ident` line, the `pg_hba` lines or the managed role itself, because CNPG never calls plugins to change a Cluster. The user adds them. The plugin sees the Cluster spec in every request, so its status reports when they are missing. A missing `CONNECT` grant lives in the catalog, not in the spec, so only the sidecar's `gather facts` error shows it.
 
 Both modes were measured on kind, on CNPG v1.30.1 and `main`, and the `plugin` suite keeps checking them on the pinned system image (`Makefile:35`):
 

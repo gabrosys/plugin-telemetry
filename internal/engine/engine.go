@@ -245,7 +245,13 @@ func (e *engine) run(ctx context.Context) {
 	}()
 	defer e.shutdown(ctx, stopSched, schedDone, watchDone)
 
-	safe.Call(plain, "reload", func() { e.onChange(ctx) })
+	// A reload that panics clears the digest, so the next one applies the same input again.
+	reload := func() {
+		if safe.Call(plain, "reload", func() { e.onChange(ctx) }) {
+			e.plan.digest = ""
+		}
+	}
+	reload()
 	var debounce clock.Timer // armed by the first change of a burst
 	defer stopTimer(&debounce)
 	for {
@@ -258,7 +264,7 @@ func (e *engine) run(ctx context.Context) {
 			}
 		case <-timerC(debounce):
 			debounce = nil
-			safe.Call(plain, "reload", func() { e.onChange(ctx) })
+			reload()
 		case <-timerC(e.factsTimer):
 			e.onFactsTimer(ctx)
 		case <-e.early:

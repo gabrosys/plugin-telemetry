@@ -54,6 +54,7 @@ type memConfig struct {
 	calls       int             // of Settings
 	watchErr    []error         // returned at once by the next Watch calls, one each
 	panics      int             // the next Settings calls that panic
+	readPanics  map[string]int  // per file, the read, counted from 1, that panics
 	watchPanics int             // the next Watch calls that panic
 	watches     int             // Watch calls
 	watched     func() []string // the files Watch was given
@@ -92,6 +93,9 @@ func (c *memConfig) ReadFile(name string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads[name]++
+	if c.reads[name] == c.readPanics[name] {
+		panic("read broke")
+	}
 	if err := c.fileErrs[name]; err != nil {
 		return nil, fmt.Errorf("get %s: %w", name, err)
 	}
@@ -839,6 +843,18 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		h := run(func(url string) *memConfig {
 			c := newMemConfig(httpSettings(url), httpFiles())
 			c.panics = 1
+			return c
+		}, unreachable)
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+		h.reload()
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
+	})
+
+	It("applies the same input again after a reload panics past the digest", func() {
+		h := run(func(url string) *memConfig {
+			c := newMemConfig(httpSettings(url), httpFiles())
+			// The digest reads the source first; the load reads it second.
+			c.readPanics = map[string]int{"/mem/queries.yaml": 2}
 			return c
 		}, unreachable)
 		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))

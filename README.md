@@ -20,7 +20,7 @@ CNPG operator --> plugin --> sidecar in each instance pod --> OTLP --> your coll
 
 - CNPG v1.30.2 and `main`.
 - Kubernetes 1.34 to 1.37.
-- PostgreSQL 18.
+- PostgreSQL 18 and 19. PostgreSQL 19 needs CNPG `main`: CNPG 1.30 supports PostgreSQL 15 to 18.
 - Connection modes `peer` and `password`.
 - OpenShift through `password` mode, untested.
 

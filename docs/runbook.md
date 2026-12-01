@@ -19,6 +19,7 @@ The plugin runs in `cnpg-system`, and the example collector in `otel`. Those two
 
 - Kubernetes 1.34 to 1.37.
 - CloudNativePG v1.30.2 and `main`.
+- PostgreSQL 18 or 19. PostgreSQL 19 needs CloudNativePG `main`: CloudNativePG 1.30 supports PostgreSQL 15 to 18.
 - cert-manager. It is tested with v1.21.3. The plugin's gRPC server uses mutual TLS with certificates from it.
 - Docker, to build the plugin image, and `make`.
 - `kubectl`. `make dev-up` also downloads one to `bin/kubectl-v1.37.2`.
@@ -173,7 +174,7 @@ Adding the plugin to a Cluster that already runs rolls its instances once, becau
 
 ### Peer mode
 
-Use it on vanilla Kubernetes. It needs no secret. The sidecar connects over the Unix socket as the role `cnpg_metrics_exporter`, which CloudNativePG creates with `pg_monitor` only. The one line you add, in `spec.postgresql.pg_ident`, maps the sidecar's OS user `nobody` to that role. The operand image must have `nobody` (UID 65534) in `/etc/passwd`. The `postgresql:18.7` minimal, standard and system images of CloudNativePG do.
+Use it on vanilla Kubernetes. It needs no secret. The sidecar connects over the Unix socket as the role `cnpg_metrics_exporter`, which CloudNativePG creates with `pg_monitor` only. The one line you add, in `spec.postgresql.pg_ident`, maps the sidecar's OS user `nobody` to that role. The operand image must have `nobody` (UID 65534) in `/etc/passwd`. The `postgresql:18.7` and `postgresql:19.0` minimal, standard and system images of CloudNativePG do.
 
 ```bash
 kubectl apply -f - <<EOF

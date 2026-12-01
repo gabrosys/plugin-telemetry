@@ -20,7 +20,7 @@ The YAML parser is also fuzzed.
 
 ## Integration tests
 
-testcontainers-go with `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, pinned by digest (`Makefile:34`), in a generic container, since the image has no entrypoint; build tag `integration`, run by `make test-integration` and the CI `test` job:
+testcontainers-go with `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, pinned by digest (`Makefile:35`), in a generic container, since the image has no entrypoint; build tag `integration`, run by `make test-integration` and the CI `test` job:
 
 - the default queries under a `pg_monitor`-only role;
 - statement and lock timeouts, the row and series caps, and read-only sessions;
@@ -32,7 +32,7 @@ The `internal/cli` integration specs use `NodeTimeout`, not `SpecTimeout`, becau
 
 ## E2E suites
 
-Five suites (`Makefile:36`):
+Five suites (`Makefile:37`):
 
 - `engine`: PostgreSQL 18.7 and an OpenTelemetry Collector with a file exporter in Docker through testcontainers, and the engine binary as a host process with `--config`, with no kind. The engine starts with a junk `PGPASSWORD` and `OTEL_EXPORTER_OTLP_ENDPOINT`, which must change nothing. The suite checks the names, kinds and attribute keys of CNPG's default metrics and of the self-metrics against a golden file (`test/e2e/engine/testdata/metrics.golden.json`), the exact resource attributes and the scope version, the export cadence and the group intervals, a query file edit and then a file that stops parsing (its last good version and the config generation stay), the recovery of `up`, the self-metrics that need no failure and the Go runtime metrics, and a clean exit on SIGTERM.
 - `admission`: every rule of the three policies, both outcomes, as the plugin's account, plus the tripwire on `spec.serviceAccountName`. It also checks the server-side apply pins the plugin relies on (a uid mismatch is Invalid, a stale resourceVersion or a gone object a Conflict), the match on `*.telemetry` accounts and not on a dashed name, denial messages that don't repeat the policy name, and that other users are left alone.

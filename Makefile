@@ -16,6 +16,7 @@ GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION := v1.9.0
 CONTROLLER_GEN_VERSION := v0.23.0
 CRD_REF_DOCS_VERSION := v0.3.0
+# v1.7.12 rejects the ubuntu-26.04 runner label, so the workflows stay on ubuntu-24.04.
 ACTIONLINT_VERSION := v1.7.12
 KIND_VERSION := v0.33.0
 KUBECTL_VERSION := v1.37.2

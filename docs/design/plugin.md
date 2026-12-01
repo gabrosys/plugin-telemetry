@@ -71,7 +71,7 @@ The ClusterRole `plugin-telemetry` (`config/rbac.yaml`):
 
 ## Kubernetes versions
 
-Kubernetes 1.34 is the floor: CNPG 1.30.x supports 1.34, 1.35 and 1.36, and tests 1.37 without supporting it (CNPG v1.30.1 `docs/src/supported_releases.md:92`). The plugin uses no API that is beta or off by default in any Kubernetes version from 1.34 on, which rules out ClusterTrustBundle projection. The kind environment and the e2e matrix run Kubernetes 1.37.0 (`Makefile:24`). A lane on a `kindest/node:v1.34.11` node is started by overriding `KIND_NODE_IMAGE`; it runs the `admission` suite and the `peer` container of the `plugin` suite, so the floor is tested and not only read from source.
+Kubernetes 1.34 is the floor: CNPG 1.30.x supports 1.34, 1.35 and 1.36, and tests 1.37 without supporting it (CNPG v1.30.1 `docs/src/supported_releases.md:92`). The plugin uses no API that is beta or off by default in any Kubernetes version from 1.34 on, which rules out ClusterTrustBundle projection. The kind environment and the e2e matrix run Kubernetes 1.37.0 (`Makefile:25`). A lane on a `kindest/node:v1.34.11` node is started by overriding `KIND_NODE_IMAGE`; it runs the `admission` suite and the `peer` container of the `plugin` suite, so the floor is tested and not only read from source.
 
 ## Availability
 

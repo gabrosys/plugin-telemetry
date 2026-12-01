@@ -104,6 +104,7 @@ dev-down: $(KIND) ## Delete the kind environment
 .PHONY: kind-load
 kind-load: image dev-up $(KIND) ## Load the plugin image into kind, pull the collector image on its nodes and record the plugin digest reference in bin/image-ref
 	$(KIND) load docker-image $(IMG) --name $(KIND_CLUSTER)
+# crictl pull, because kind load fails on the digest-pinned multi-arch collector index.
 	for node in $$($(KIND) get nodes --name $(KIND_CLUSTER)); do docker exec $$node crictl pull $(COLLECTOR_IMAGE) || exit 1; done
 	mkdir -p $(BIN)
 	KIND=$(KIND) hack/kind-image-ref.sh $(KIND_CLUSTER) $(IMG) > $(BIN)/image-ref

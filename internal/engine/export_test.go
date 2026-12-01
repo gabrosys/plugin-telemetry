@@ -13,12 +13,14 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
+	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/scheduler"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/snapshot"
+	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 // RunWith is Run with gather in place of the facts round's PostgreSQL queries; nil means those queries.
@@ -332,4 +334,11 @@ func EarlyFactsAfterRefusal(ctx context.Context) (pending int, timerArmed bool, 
 	e.record(ctx, refused(second))
 	e.onEarlyFacts(ctx)
 	return len(e.early), e.factsTimer != nil, e.mp.Shutdown(ctx)
+}
+
+// SetNewExporter replaces the exporter constructor and returns the function that restores it.
+func SetNewExporter(f func(context.Context, settings.Exporter, sources.ReadFile) (*export.Exporter, error)) (restore func()) {
+	prev := newExporter
+	newExporter = f
+	return func() { newExporter = prev }
 }

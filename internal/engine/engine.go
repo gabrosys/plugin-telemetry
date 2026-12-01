@@ -380,6 +380,9 @@ func (e *engine) onChange(ctx context.Context) {
 	}
 }
 
+// newExporter builds the exporter apply hands to the export loop.
+var newExporter = export.NewExporter
+
 // apply sets up next in place of prev, which is nil the first time: it builds the exporter when its
 // settings, its files or the resource changed, swaps the pool when the connection settings, the limits
 // or the planning cycle changed, and hands the exporter to a new export loop. On error nothing has changed.
@@ -390,9 +393,15 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	var exp *export.Exporter
 	if resourceChanged || prev.settings.Exporter != s.Exporter || prev.exporterDigest != next.exporterDigest {
 		var err error
-		if exp, err = export.NewExporter(ctx, s.Exporter, e.cfg.ReadFile); err != nil {
+		if exp, err = newExporter(ctx, s.Exporter, e.cfg.ReadFile); err != nil {
 			return fmt.Errorf("create the exporter: %w", err)
 		}
+		// exp is still set only when a panic stops apply before the export loop takes it.
+		defer func() {
+			if exp != nil {
+				shutdownExporter(ctx, exp)
+			}
+		}()
 	}
 
 	// Nothing below fails.
@@ -405,12 +414,22 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	}
 	if exp != nil {
 		e.startLoop(ctx, export.Resource(s, e.getenv, e.instance), exp, s.Exporter)
+		exp = nil
 	}
 	if newPool {
 		e.factsFailures = 0
 		e.setFactsTimer(0)
 	}
 	return nil
+}
+
+// shutdownExporter shuts exp down within shutdownTimeout and logs a failure.
+func shutdownExporter(ctx context.Context, exp *export.Exporter) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := exp.Shutdown(sctx); err != nil {
+		log.FromContext(ctx).Error(err, "shut down exporter", "otel.component.type", exp.ComponentType())
+	}
 }
 
 // swapPool makes a pool and an executor for s the runner and closes the old pool: it hands out no more

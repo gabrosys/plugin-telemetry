@@ -36,6 +36,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
@@ -335,6 +336,7 @@ func run(cfg func(url string) *memConfig, facts factsFunc) *harness {
 // runOptions change what run gives the engine.
 type runOptions struct {
 	env    map[string]string              // what Getenv reads; unset variables are empty
+	getenv func(string) string            // replaces env when set
 	config func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
 }
 
@@ -363,12 +365,16 @@ func runWith(cfg func(url string) *memConfig, facts factsFunc, o runOptions) *ha
 	if o.config != nil {
 		config = o.config(h.cfg)
 	}
+	getenv := o.getenv
+	if getenv == nil {
+		getenv = func(name string) string { return o.env[name] }
+	}
 	go func() {
 		done <- engine.RunWith(ctx, engine.Options{
 			Config: config,
 			Clock:  factsClock{FakeClock: h.clk, h: h},
 			Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
-			Getenv: func(name string) string { return o.env[name] },
+			Getenv: getenv,
 		}, gather)
 	}()
 	h.stopEngine = func() {
@@ -918,6 +924,34 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		failedLoads, found := h.lastValue("cnpg_otel_config_loads_total", failed)
 		Expect(found).To(BeTrue(), "a panicking reload counts an error")
 		Expect(failedLoads).To(BeNumerically(">=", 2))
+	})
+
+	It("shuts down the exporter a reload built before it panicked", func() {
+		var mu sync.Mutex // guards built
+		var built []*export.Exporter
+		DeferCleanup(engine.SetNewExporter(func(ctx context.Context, s settings.Exporter, read sources.ReadFile) (*export.Exporter, error) {
+			exp, err := export.NewExporter(ctx, s, read)
+			if err == nil {
+				mu.Lock()
+				built = append(built, exp)
+				mu.Unlock()
+			}
+			return exp, err
+		}))
+		h := runWith(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable,
+			runOptions{getenv: func(name string) string {
+				if name == "POD_UID" { // read only for the export loop's resource, after the exporter is built
+					panic("getenv broke")
+				}
+				return ""
+			}})
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(built).To(HaveLen(1))
+		Expect(built[0].Shutdown(context.Background())).To(MatchError(ContainSubstring("exporter is shutdown")),
+			"the engine already shut it down")
 	})
 
 	It("runs the next facts round after factsWait(1) when a round panics, and keeps handling events", func() {

@@ -543,7 +543,7 @@ func (s *Source) Settings() (settings.Settings, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	in, err := s.inputsLocked()
+	in, missing, err := s.inputsLocked()
 	if errors.Is(err, errNotSynced) || errors.Is(err, sources.ErrDenied) {
 		err = fmt.Errorf("%w: %w", engine.ErrNotReady, err)
 	}
@@ -558,6 +558,7 @@ func (s *Source) Settings() (settings.Settings, []byte, error) {
 	if err != nil {
 		return settings.Settings{}, nil, fmt.Errorf("settings: %w", err)
 	}
+	warnings = append(missing, warnings...)
 	data, err := json.Marshal(built)
 	if err != nil {
 		return settings.Settings{}, nil, fmt.Errorf("encode settings: %w", err)
@@ -580,34 +581,43 @@ func noConfiguration(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", engine.ErrNoConfiguration, fmt.Sprintf(format, args...))
 }
 
-func (s *Source) inputsLocked() (clusterconfig.Inputs, error) {
+// inputsLocked also returns a warning for each envFrom object that does not exist, which reads as empty.
+func (s *Source) inputsLocked() (clusterconfig.Inputs, []string, error) {
 	cluster, params, exporter, err := s.resolveLocked()
 	if err != nil {
-		return clusterconfig.Inputs{}, err
+		return clusterconfig.Inputs{}, nil, err
 	}
 	in := clusterconfig.Inputs{Cluster: cluster, Params: params, Exporter: exporter}
 
+	var missing []string
+	envData := func(kd kind, label, name string) (map[string]string, error) {
+		data, err := s.dataLocked(kd, name)
+		if err == nil && data == nil {
+			missing = append(missing, fmt.Sprintf("envFrom %s %q not found", label, name))
+		}
+		return data, err
+	}
 	if env := in.Exporter.Spec.EnvFrom; env != nil {
 		if env.ConfigMap != nil {
-			if in.EnvConfigMap, err = s.dataLocked(kindConfigMap, env.ConfigMap.Name); err != nil {
-				return clusterconfig.Inputs{}, err
+			if in.EnvConfigMap, err = envData(kindConfigMap, "ConfigMap", env.ConfigMap.Name); err != nil {
+				return clusterconfig.Inputs{}, nil, err
 			}
 		}
 		if env.Secret != nil {
-			if in.EnvSecret, err = s.dataLocked(kindSecret, env.Secret.Name); err != nil {
-				return clusterconfig.Inputs{}, err
+			if in.EnvSecret, err = envData(kindSecret, "Secret", env.Secret.Name); err != nil {
+				return clusterconfig.Inputs{}, nil, err
 			}
 		}
 	}
 	if params.Auth == podpatch.AuthPassword && params.PasswordSecret != "" {
 		pw, err := s.dataLocked(kindSecret, params.PasswordSecret)
 		if err != nil {
-			return clusterconfig.Inputs{}, err
+			return clusterconfig.Inputs{}, nil, err
 		}
 		in.PasswordUsername = pw[clusterconfig.PasswordUsernameKey]
 	}
 
-	return in, nil
+	return in, missing, nil
 }
 
 // dataLocked returns the data of a watched ConfigMap or Secret as strings; nil when it doesn't exist.

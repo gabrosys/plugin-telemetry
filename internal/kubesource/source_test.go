@@ -281,6 +281,27 @@ var _ = Describe("Source", func() {
 		Expect(strings.Count(logs.String(), warning)).To(Equal(1), "the same warning is not logged again")
 	})
 
+	It("warns once for each missing envFrom ConfigMap and Secret and reads them as empty", func() {
+		start()
+		fw.set("clusters", "pg", enabledCluster(map[string]any{}))
+		fw.set("telemetryexporters", "default", exporter(map[string]any{
+			"exporter": map[string]any{"endpoint": "http://c:4318"},
+			"envFrom": map[string]any{
+				"configMap": map[string]any{"name": "envcm"},
+				"secret":    map[string]any{"name": "envsecret"},
+			},
+		}))
+		fw.set("configmaps", "envcm", nil)
+		fw.set("secrets", "envsecret", nil)
+
+		for range 2 {
+			_, _, err := src.Settings()
+			Expect(err).NotTo(HaveOccurred(), "a missing envFrom object counts as empty")
+		}
+		Expect(strings.Count(logs.String(), `envFrom ConfigMap \"envcm\" not found`)).To(Equal(1), logs.String())
+		Expect(strings.Count(logs.String(), `envFrom Secret \"envsecret\" not found`)).To(Equal(1), logs.String())
+	})
+
 	It("starts watches for exactly References and stops those no longer referenced", func() {
 		start()
 		watching("clusters/pg")

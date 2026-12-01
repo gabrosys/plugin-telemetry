@@ -356,9 +356,8 @@ func cancelStatement(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // logCleanup logs an error that does not change the outcome of the run.
-func logCleanup(ctx context.Context, job planner.Job, msg string, err error, kv ...any) {
-	kv = append([]any{"query", job.Query, "database", job.Database, "error", err.Error()}, kv...)
-	log.FromContext(ctx).GetLogger().V(1).Info(msg, kv...)
+func logCleanup(ctx context.Context, job planner.Job, msg string, err error) {
+	log.FromContext(ctx).GetLogger().V(1).Info(msg, "query", job.Query, "database", job.Database, "error", err.Error())
 }
 
 // connectionFailed reports whether the connection broke: pgx closes the connection on a network error.

@@ -10,6 +10,9 @@ import (
 	"github.com/go-logr/logr"
 )
 
+// maxSites bounds last; past it the record starts over, so a repeat may log once more.
+const maxSites = 1024
+
 // last holds, per site, the panic text logged last; the site's next normal return forgets it.
 var (
 	mu   sync.Mutex // guards last
@@ -43,6 +46,9 @@ func repeated(what, text string) bool {
 	defer mu.Unlock()
 	if last[what] == text {
 		return true
+	}
+	if len(last) >= maxSites {
+		clear(last)
 	}
 	last[what] = text
 	return false

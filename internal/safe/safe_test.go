@@ -1,7 +1,10 @@
 package safe_test
 
 import (
+	"fmt"
 	"sync"
+
+	"github.com/go-logr/logr"
 
 	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
@@ -75,6 +78,15 @@ var _ = Describe("safe", func() {
 		Expect(safe.Call(logger, "site a", func() {})).To(BeFalse())
 		Expect(safe.Call(logger, "site b", boom)).To(BeTrue())
 		Expect(logged()).To(HaveLen(2))
+	})
+
+	It("Call keeps at most 1024 sites on record however many panic", func() {
+		safe.Reset()
+		DeferCleanup(safe.Reset)
+		for i := range 3000 {
+			safe.Call(logr.Discard(), fmt.Sprintf("site %d", i), func() { panic("many") })
+		}
+		Expect(safe.Sites()).To(BeNumerically("<=", 1024))
 	})
 
 	It("Go recovers on its goroutine", func() {

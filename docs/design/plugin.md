@@ -9,7 +9,7 @@
 - The plugin serves gRPC only once it holds a valid sidecar image digest and its caches have synced. The ConfigMap key is `image`, and its value must be `<repository>@sha256:<hex>` with no tag, by the distribution reference grammar; any other value is logged and ignored. An EVALUATE answered without the digest would drop the sidecar and roll every opted-in instance. A running replica keeps its last valid image when the ConfigMap turns invalid or is deleted, and a restarted one waits (`internal/operator/sidecarimage.go:80-127`). The image ConfigMap goes through the manager's cache, limited to that ConfigMap by name in the plugin's namespace, so the cache sync covers it before the plugin serves, and every replica agrees on the image (`internal/operator/manager.go:75-78`). The caches are checked by registering an informer for every cached kind and waiting for all of them, because controller-runtime's sync wait covers only the informers already started (`internal/operator/manager.go:94-103`, `internal/operator/run.go:60-71`).
 - The gRPC server registers Identity, OperatorLifecycle and the Operator service. Identity declares `TYPE_LIFECYCLE_SERVICE` and `TYPE_OPERATOR_SERVICE`, and the Operator service declares only `RPC_TYPE_SET_STATUS_IN_CLUSTER`. A lifecycle hook that can't decode its request fails with InvalidArgument; any other internal error is logged and answered with an empty patch. `SetStatusInCluster` never fails: an undecodable request or an internal error is logged and answered with a NoOp (`internal/operator/status.go:71-125`).
 - Graceful stop. The plugin keeps machinery's gRPC server and captures it through machinery's `ServerEnricher` callback. On SIGTERM it drains the server with `GracefulStop` for up to 10 s, then stops it hard, before machinery stops it (`internal/operator/run.go:75-148`). The Deployment sleeps 5 s in a `preStop` hook, so the endpoint removal reaches CNPG while the replica still serves, and sets `terminationGracePeriodSeconds` to 20 s (`config/deployment.yaml:25-26,64-68`). Three rolling restarts under traffic cause no failed hook call (`test/e2e/resilience/restart_test.go`). Cost: machinery logs a shutdown error line on a clean stop, and that line stays.
-- The plugin logs each lifecycle hook call, with the operation, Cluster, Pod and outcome, at debug level (`internal/operator/lifecycle.go:117-120`). Errors are logged at error level.
+- The plugin logs each lifecycle hook call, with the operation, Cluster, Pod and outcome, at debug level (`internal/operator/lifecycle.go:112-115`). Errors are logged at error level.
 
 ## Plugin self-metrics
 
@@ -19,7 +19,7 @@ They're exported over OTLP/HTTP only when the operator gets `--metrics-endpoint`
 
 ## Pod patch
 
-- The patch is the JSON diff (`gomodules.xyz/jsonpatch/v2`) of the Pod before and after the sidecar is added, so a resource change inside an existing container is not missed (`internal/operator/lifecycle.go:199-227`).
+- The patch is the JSON diff (`gomodules.xyz/jsonpatch/v2`) of the Pod before and after the sidecar is added, so a resource change inside an existing container is not missed (`internal/operator/lifecycle.go:194-222`).
 - The Pod patch is a pure function ([architecture.md](architecture.md#cnpg-i-surface)), covered by golden tests. Any change to the golden files rolls every opted-in instance once on upgrade, so it needs a release note.
 
 ## Manager and cache

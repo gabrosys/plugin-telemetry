@@ -10,7 +10,6 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	"github.com/cloudnative-pg/cnpg-i-machinery/pkg/pluginhelper/decoder"
-	"github.com/cloudnative-pg/cnpg-i-machinery/pkg/pluginhelper/object"
 	"github.com/cloudnative-pg/cnpg-i/pkg/lifecycle"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"gomodules.xyz/jsonpatch/v2"
@@ -18,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
@@ -99,17 +99,12 @@ func (l *Lifecycle) handle(
 
 	logger = logger.WithValues("namespace", cluster.Namespace, "cluster", cluster.Name)
 
-	kind, err := object.GetKind(req.GetObjectDefinition())
-	if err != nil {
-		return nil, outcomeError, invalidArgument(logger, "get object kind", err)
-	}
-
 	var meta metav1.PartialObjectMetadata
 	if err := json.Unmarshal(req.GetObjectDefinition(), &meta); err != nil {
 		return nil, outcomeError, invalidArgument(logger, "decode object metadata", err)
 	}
 
-	patch, outcome, err := l.hook(logger, cluster, kind, req.GetObjectDefinition())
+	patch, outcome, err := l.hook(logger, cluster, meta.GroupVersionKind(), req.GetObjectDefinition())
 	if err != nil {
 		return nil, outcomeError, err
 	}
@@ -132,9 +127,9 @@ func invalidArgument(logger log.Logger, what string, err error) error {
 // hook returns the patch for one object and its outcome. It fails only for
 // an undecodable Pod.
 func (l *Lifecycle) hook(
-	logger log.Logger, cluster *apiv1.Cluster, kind string, definition []byte,
+	logger log.Logger, cluster *apiv1.Cluster, gvk schema.GroupVersionKind, definition []byte,
 ) ([]byte, string, error) {
-	if kind != podKind {
+	if gvk != corev1.SchemeGroupVersion.WithKind(podKind) {
 		return nil, outcomeSkipped, nil
 	}
 

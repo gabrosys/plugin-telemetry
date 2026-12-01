@@ -50,7 +50,7 @@ type Result struct {
 	Duration       time.Duration
 }
 
-// Executor runs jobs on the connections of a pool.
+// Executor runs jobs on the connections of a pool. Build it with New.
 type Executor struct {
 	pool   *pg.Pool
 	limits settings.Limits

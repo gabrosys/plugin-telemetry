@@ -27,9 +27,9 @@ Naming and values, copied from CNPG:
   - timestamps become Unix seconds.
 
   pgx's native types (`int2`, `int4`, `int8`, `float4`, `float8`, `numeric`, `text`, `bool`, `timestamp`, `timestamptz`) are converted explicitly.
-- A result whose columns differ from the mapping fails the run (see the departures below). A label that can't be turned into text drops its row.
+- A label that can't be turned into text drops its row.
 - `HISTOGRAM` column `x` reads `x` (upper bounds), `x_bucket` (cumulative counts), `x_sum` and `x_count`, pairing bounds and counts as CNPG does.
-- A `HISTOGRAM` row whose bounds or counts array is empty exports its count and sum with no buckets, as CNPG does. A NULL array drops the sample, as in CNPG.
+- A `HISTOGRAM` row whose bounds or counts array is empty exports its count and sum with no buckets, and one with a NULL array drops the sample, both as CNPG does.
 
 Golden files of CNPG's default queries at v1.30.1 and `main` pin the metric names, kinds and labels (`internal/queries/testdata/defaults-*.golden.json`). Table tests ported from CNPG's conversion functions pin the values (`internal/queries/convert_test.go`, `internal/queries/sample_test.go`).
 
@@ -119,7 +119,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 
   The snapshot tracks this per series.
 - Histograms:
-  - cumulative bucket counts become per-bucket counts;
+  - cumulative bucket counts become per-bucket counts, and a cumulative count below the previous one gives a bucket of 0;
   - an explicit `+Inf` bound is dropped;
   - the overflow bucket is the count minus the last cumulative count, clamped at 0.
 - Units stay empty, and descriptions come from the YAML.

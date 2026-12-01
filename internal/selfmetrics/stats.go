@@ -53,7 +53,7 @@ type pointKey struct {
 	port                              int
 }
 
-// ExportRecord describes one export operation after its last retry.
+// ExportRecord describes one export request after its last retry.
 type ExportRecord struct {
 	Outcome                      Outcome // ok, error, skipped
 	Duration                     time.Duration
@@ -204,7 +204,7 @@ func (s *Stats) ConfigGeneration(generation uint64, hash string) {
 	s.generation, s.hash, s.configSet = generation, hash, true
 }
 
-// Export records one export operation. Skipped exports only count in the export total. The last
+// Export records one export request. Skipped exports only count in the export total. The last
 // success time moves only when the backend accepted at least one point.
 func (s *Stats) Export(ctx context.Context, r ExportRecord) {
 	s.mu.Lock()

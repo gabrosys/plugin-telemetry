@@ -78,13 +78,13 @@
   name: otel.sdk.exporter.metric_data_point.exported
   instrument: counter
   unit: "{data_point}"
-  description: Data points an export operation sent; rejected points count as failed with error.type=rejected. error.type is set only on failure.
+  description: Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure.
   attributes: [error.type, otel.component.type, otel.component.name, server.address, server.port]
 - component: engine
   name: otel.sdk.exporter.operation.duration
   instrument: histogram
   unit: s
-  description: Duration of an export operation after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP.
+  description: Duration of an export request after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP.
   attributes: [error.type, http.response.status_code, otel.component.type, otel.component.name, server.address, server.port]
 - component: engine
   name: cnpg_collector_collections_total

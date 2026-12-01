@@ -34,7 +34,7 @@ The plugin's manifests ship three ValidatingAdmissionPolicies (stable since Kube
 
 - the name ends in `.telemetry`, on delete too;
 - a Role grants only get, list and watch, every rule names its objects with `resourceNames`, and no rule names a subresource or `*` as a resource. A Role without rules passes; it grants nothing;
-- a RoleBinding refers to the Role of its own name and has one subject, the ServiceAccount of its own name in its own namespace. The subject must name that namespace explicitly, although RBAC would default an empty one; that is stricter than RBAC needs, and the plugin's own bindings always meet it. The subject's `apiGroup` isn't checked, because RBAC matches a ServiceAccount subject by namespace and name, and the API server itself rejects a ServiceAccount subject with a non-empty `apiGroup` (Kubernetes v1.37.0 `pkg/apis/rbac/validation/validation.go:135-136,226-228`, v1.34.0 `pkg/apis/rbac/validation/validation.go:134-135,231-233`).
+- a RoleBinding refers to the Role of its own name and has one subject, the ServiceAccount of its own name in its own namespace. The subject must name that namespace explicitly, although RBAC would default an empty one; that is stricter than RBAC needs, and the plugin's own bindings always meet it. The subject's `apiGroup` isn't checked, because RBAC matches a ServiceAccount subject by namespace and name, and the API server itself rejects a ServiceAccount subject with a non-empty `apiGroup` (Kubernetes v1.37.0 `pkg/apis/rbac/validation/validation.go:226-228`, v1.34.0 `pkg/apis/rbac/validation/validation.go:231-233`).
 
 `plugin-telemetry-reserved-names`, on Pooler create by any user (`config/admission-policy.yaml:129-152`):
 

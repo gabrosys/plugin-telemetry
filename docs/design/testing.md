@@ -1,6 +1,6 @@
 # Testing and CI
 
-Tests come first for every behaviour. The tests use Ginkgo and Gomega, except those of `test/fixture`, which drive a `testing.TB` stub directly. A Makefile drives them.
+Tests come first for every behaviour. The tests use Ginkgo and Gomega, except those of `test/fixture`, which drive a `testing.TB` stub directly, and the fuzz test of the YAML parser. A Makefile drives them.
 
 ## Unit tests
 
@@ -14,7 +14,7 @@ Tests come first for every behaviour. The tests use Ginkgo and Gomega, except th
 - a description on every CRD property. The test reads the generated CRD YAML, so it also covers schema-only properties that no Go comment produces. It checks named properties only: an array item or a map value is described by the field that holds it, and `crd-ref-docs` renders no per-element text anyway;
 - the CRDs, loaded the way the API server builds its validators (structural schema, CEL compilation and cost limits): every fixture in `api/v1alpha1/testdata` is accepted, or rejected with its `# want:` message as its only error, and CNPG's default queries at v1.30.1 and `main` are accepted as a `MetricQuerySet` and parse to the same definitions after a round trip through the Go types (`api/v1alpha1/crd_test.go`);
 - `test/policy`: the manifests, the ClusterRole, the admission policies' match conditions and messages, the certificate chain and the CI workflows, read as files;
-- the parity comparison of `collector-metrics`, on a recorded CNPG scrape and recorded sidecar exports (`test/e2e/parity/testdata`). The recording is a snapshot taken before the sidecar stopped keeping idle connections.
+- the parity comparison of `collector-metrics`, on a recorded CNPG scrape and recorded sidecar exports (`test/e2e/parity/testdata`). The recording pins the comparison logic; its values predate per-run connections.
 
 The YAML parser is also fuzzed.
 
@@ -61,7 +61,7 @@ GitHub Actions, with every action pinned by SHA:
 - lint: `golangci-lint config verify` and golangci-lint v2, actionlint, shellcheck on `hack/*.sh` and `test/pgtest/server.sh`, and `govulncheck` with the `e2e` and `integration` tags;
 - the generate check: `make generate` leaves no diff.
 
-Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret. Every job has a timeout. No workflow uses `pull_request_target` or `workflow_run`, checkout never persists credentials, and `run` scripts hold no `${{ }}` expression. Only `release.yml` pushes, and only from jobs that run after release-please has created a release; release-please bumps the minor version for a breaking change while the version is 0.x. `e2e.yml` offers the Makefile's suites and CNPG versions. `test/policy` checks all of these rules (`test/policy/workflows_test.go`).
+Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret. Every job has a timeout. No workflow uses `pull_request_target` or `workflow_run`, checkout never persists credentials, and `run` scripts hold no `${{ }}` expression. Only `release.yml` pushes, and only from jobs that run after release-please has created a release; release-please bumps the minor version for an incompatible change while the version is 0.x. `e2e.yml` offers the Makefile's suites and CNPG versions. `test/policy` checks all of these rules (`test/policy/workflows_test.go`).
 
 Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five on CNPG v1.30.1 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
 

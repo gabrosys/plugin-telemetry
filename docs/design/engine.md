@@ -27,8 +27,9 @@ Naming and values, copied from CNPG:
   - timestamps become Unix seconds.
 
   pgx's native types (`int2`, `int4`, `int8`, `float4`, `float8`, `numeric`, `text`, `bool`, `timestamp`, `timestamptz`) are converted explicitly.
-- If the result has a different number of columns than the mapping, the query is skipped with a warning. A label that can't be turned into text drops its row.
+- A result whose columns differ from the mapping fails the run (see the departures below). A label that can't be turned into text drops its row.
 - `HISTOGRAM` column `x` reads `x` (upper bounds), `x_bucket` (cumulative counts), `x_sum` and `x_count`, pairing bounds and counts as CNPG does.
+- A `HISTOGRAM` row whose bounds or counts array is empty exports its count and sum with no buckets, as CNPG does. A NULL array drops the sample, as in CNPG.
 
 Golden files of CNPG's default queries at v1.30.1 and `main` pin the metric names, kinds and labels (`internal/queries/testdata/defaults-*.golden.json`). Table tests ported from CNPG's conversion functions pin the values (`internal/queries/convert_test.go`, `internal/queries/sample_test.go`).
 
@@ -39,9 +40,8 @@ Where the engine departs from CNPG (every other behaviour copies it):
 - the predicate's value is converted with `database/sql`'s rules for booleans, as CNPG's `sql.NullBool` scan does;
 - a `pg_version` that doesn't parse gets a load warning;
 - a query with empty SQL, an invalid `runonserver`, more than `limits.maxLabelsPerSeries` label columns (default 32) or a metric name starting with `cnpg_otel_` is disabled at load, with the reason;
-- a column-count mismatch counts as a run error, where CNPG only logs it;
+- a column-count mismatch fails the run with outcome `error` and an error-level log, where CNPG only logs it;
 - a column listed twice takes its last declaration, and a label column listed twice counts once, where CNPG exports none of that query's metrics;
-- a `HISTOGRAM` row whose bounds or counts array is empty drops the sample, where CNPG exports its count and sum with no buckets;
 - a `HISTOGRAM` row with a NaN bound drops the sample, where CNPG exports a NaN bucket. OTLP requires explicit bounds to be strictly increasing, which no ordering with NaN can be, so the point would be invalid (`go.opentelemetry.io/proto/otlp` v1.11.1 `HistogramDataPoint.ExplicitBounds`, `internal/queries/histogram.go:51-53`);
 - `cache_seconds` sets a minimum collection interval ([Scheduling](#scheduling)), where CNPG parses the field and doesn't implement it (CNPG `main` `docs/src/monitoring.md:811-814`). It changes when the SQL runs, not the series;
 - a file that stops parsing keeps its last good version; a file that never parsed is skipped, as in CNPG.
@@ -69,7 +69,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 - There is one worker per target database.
 - Jitter and an initial delay keep instances from querying in step. The first run comes after `U[0, min(interval, 10s))`. Each later run is due one interval plus `U[0, min(interval/10, 1s))` after the previous due time, and never sooner than one interval after the previous run actually started. Jitter is never negative, because `cache_seconds` is a minimum.
 - If a run is still going when the next one is due, the next is skipped and counted.
-- A run waits for a pool slot for at most its interval (the query timeout when the job has none), and its deadline starts once it holds the slot. A run that gets no slot in time is skipped and counted, and stops its series like a timeout (`internal/executor/executor.go:115-143`, `internal/engine/engine.go:554-565`). A pool swap wakes every run waiting for a slot in the earlier pool at once: the run ends as `skipped`, and the job's next run uses the new pool.
+- A run waits for a pool slot for at most its interval (the query timeout when the job has none), and its deadline starts once it has its connection. A run that gets no slot in time is skipped and counted, and stops its series like a timeout (`internal/executor/executor.go:115-143`, `internal/engine/engine.go:554-565`). A pool swap wakes every run waiting for a slot in the earlier pool at once: the run ends as `skipped`, and the job's next run uses the new pool.
 - A failed query keeps its share of `maxSeriesTotal` until its next success, or until a plan change drops its entry. The failure stops the export of its series but not the entry's size in the total that the cap counts (`internal/snapshot/snapshot.go:86-98,161-182`). The same entry keeps the counters' start times across the failure ([Export](#export)), and the next success replaces it.
 - Queries run one at a time per database, without pipelined batches: the measurements show no skipped run and 0.7m of CPU ([performance.md](performance.md)).
 
@@ -84,7 +84,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
   - A failed connect backs off for 1s, 2s, 4s and so on, up to one planning cycle, per database. A run refused by that backoff keeps the outcome of the connect error behind it, so `denied` stays `denied`.
 - `maxDatabases` caps how many databases one query expands to (default 50), and `exclude.databases` removes databases by name or glob.
 - Groups set only an interval. They have no database list, because a query's `target_databases` already picks its databases.
-- Session and transaction settings are those in [architecture.md](architecture.md#postgresql). Each run's context deadline is the query timeout plus 2s and starts when the run holds its pool slot, so PostgreSQL's `statement_timeout` fires first and the connection survives.
+- Session and transaction settings are those in [architecture.md](architecture.md#postgresql). Each run's context deadline is the query timeout plus 2s and starts when the run has its connection, so PostgreSQL's `statement_timeout` fires first and the connection survives.
 - Each query has a row cap, `maxRowsPerQuery`, and a series cap, `maxSeriesPerQuery`, both 10000 by default. A run that exceeds either is discarded and counted as `capped`. `cnpg_otel_query_capped_series` records the series the run had counted when it stopped: every series at the series cap, because that run reads the result to the end, and only the series of the rows before the cap at the row cap, because that run stops reading.
 - `maxSeriesTotal` caps the whole snapshot. When a run would exceed it, that run is discarded and counted the same way. The built-ins computed from the Cluster and the facts round, 13 points at most, are added at export, so they count neither in `cnpg_otel_series` nor against `maxSeriesTotal` (`internal/builtin/builtin.go:40`).
 - A row with a label value longer than `maxLabelValueLength` (default 1024 bytes) is dropped and counted as `label_too_long`. A query with more than `maxLabelsPerSeries` label columns (default 32) is disabled at load.
@@ -185,4 +185,4 @@ The prefix is `cnpg_otel_`, and every label value comes from configuration, so t
 - rejected and dropped points by `error.type`, with names aligned to the `otel.sdk.exporter.*` conventions;
 - the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.*`).
 
-The catalogue, with names, instruments, units and attributes, is generated into [self-metrics.md](../self-metrics.md) from `internal/selfmetrics/catalogue.yaml`. It lists every self-metric but the Go runtime ones, which its introduction names. Registration fails at startup for a counter or gauge that has no reader, so no metric callback can fail at run time and one metric can't drop the others (`internal/selfmetrics/register.go:68-78,113-133`). The exporter metrics use the semantic-convention names `otel.sdk.exporter.metric_data_point.exported` and `otel.sdk.exporter.operation.duration`. A query and database pair stops reporting when it leaves the plan. The last-success time moves only on outcome `ok`, and the export heartbeat only when a request had at least one accepted point. Each instrument allows 10000 series.
+The catalogue, with names, instruments, units and attributes, is generated into [self-metrics.md](../self-metrics.md) from `internal/selfmetrics/catalogue.yaml`. It lists every self-metric but the Go runtime ones, which its introduction names. Registration fails at startup for a counter or gauge that has no reader, so no metric callback can fail at run time and one metric can't drop the others (`internal/selfmetrics/register.go:68-78,113-133`). The exporter metrics use the semantic-convention names `otel.sdk.exporter.metric_data_point.exported` and `otel.sdk.exporter.operation.duration`. A query and database pair stops reporting when it leaves the plan. The `otel.sdk.exporter.*` series of an exporter endpoint that is no longer configured are dropped at the next export, like the series of a source that leaves the configuration. The last-success time moves only on outcome `ok`, and the export heartbeat only when a request had at least one accepted point. Each instrument allows 10000 series.

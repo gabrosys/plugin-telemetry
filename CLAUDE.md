@@ -3,7 +3,7 @@
 CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. Go. Spec: `docs/design/` (start at its README); read only the sections a task needs. If code must differ from it, stop and ask.
 
 ## Hard rules (failures even if everything else works)
-- A sidecar or plugin fault never blocks failover, switchover, WAL archiving or Pod readiness: the sidecar recovers panics and keeps memory bounded.
+- A sidecar fault, or the loss of one plugin replica, never blocks failover, switchover, WAL archiving or Pod readiness: the sidecar recovers panics and keeps memory bounded.
 - The sidecar logs in only as the read-only monitoring role and never reads the cluster's Secrets or the Pod's ServiceAccount token.
 - A ConfigMap CNPG loads also loads here, with the same meaning.
 - Editing queries never restarts PostgreSQL Pods. The Pod patch is deterministic; any change to it rolls every opted-in instance.
@@ -12,7 +12,7 @@ CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics to an OpenTel
 ## Code and tests
 - The least code that meets the criteria. Reuse a dependency's hooks before writing machinery; delete what a fix makes dead.
 - Before a security fix, name the attacker, the rights they need and what they gain beyond them. An attacker who already holds admin rights gets documentation, not code.
-- One test per criterion or fixed bug, written first. `make build test test-integration lint`, `make generate && git diff --exit-code`.
+- One test per criterion or fixed bug, written first. `make build test test-integration lint`, `make generate && git diff --exit-code`, and `git status --porcelain` empty.
 - Targets: CNPG v1.30.x and `main`, the latest Kubernetes release, PostgreSQL 18 and 19.
 - Comments: one short line on what the code does or a non-obvious constraint.
 

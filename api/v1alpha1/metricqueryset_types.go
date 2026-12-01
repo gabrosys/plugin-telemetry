@@ -89,7 +89,7 @@ type Query struct {
 	// +optional
 	RunOnServer string `json:"runonserver,omitempty"`
 
-	// TargetDatabases lists the databases to run the query in. A name with *, ? or [ is a Go path.Match
+	// TargetDatabases lists the databases to run the query in. A name with *, ?, [ or ] is a Go path.Match
 	// pattern matched against the databases that accept connections, are not templates, let the
 	// monitoring role CONNECT and have valid UTF-8 names. When empty, the query runs in the
 	// Cluster's application database, which is postgres when the bootstrap sets none.

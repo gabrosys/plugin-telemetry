@@ -33,7 +33,7 @@ cat >"$dir/kustomization.yaml" <<YAML
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - $(realpath --relative-to="$dir" "$root/config")
+  - $(perl -MFile::Spec -e 'print File::Spec->abs2rel(@ARGV)' "$root/config" "$dir")
   - collector.yaml
 patches:
   - target:

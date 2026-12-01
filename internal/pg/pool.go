@@ -218,12 +218,13 @@ func (p *Pool) release(ctx context.Context, conn *pgx.Conn, database string) {
 	p.mu.Unlock()
 }
 
-// Close makes AcquireWithin and AcquireNow fail with ErrPoolClosed. Connections in use are closed when they
-// are released.
+// Close makes AcquireWithin and AcquireNow fail with ErrPoolClosed, waiting ones included. Connections in use
+// are closed when they are released.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.closed = true
+	p.notifyLocked()
 }
 
 func (p *Pool) notifyLocked() {

@@ -153,6 +153,7 @@ func (p *Pool) dial(ctx context.Context, database string) (*pgx.Conn, func(), er
 				b = &backoff{}
 				p.failed[database] = b
 			}
+			// The delay counts only the earlier failures, so the first one waits 1s and each next one doubles it.
 			b.retryAt = p.clk.Now().Add(BackoffDelay(b.failures, p.maxBackoff))
 			b.failures++
 			b.last = err

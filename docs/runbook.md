@@ -166,7 +166,7 @@ spec:
 EOF
 ```
 
-`endpoint` is the collector's base URL. For `http/protobuf`, the default protocol, the sidecar appends `/v1/metrics`. An `http://` endpoint is plaintext. Every other field is in [crd-reference.md](crd-reference.md). The sidecar exports every 30 s unless `spec.metrics.interval` says otherwise.
+`endpoint` is the collector's base URL. For `http/protobuf`, the default protocol, the sidecar appends `/v1/metrics`. An `http://` endpoint is plaintext. The sidecar doesn't set `k8s.cluster.name`; to name the Kubernetes cluster in your backend, set it in `spec.resourceAttributes`. Every other field is in [crd-reference.md](crd-reference.md). The sidecar exports every 30 s unless `spec.metrics.interval` says otherwise.
 
 A Cluster opts in with an entry in `spec.plugins`. The sidecar logs in to PostgreSQL as a read-only monitoring role, in one of two modes that you choose per Cluster with the `auth` parameter. The plugin cannot change a Cluster's PostgreSQL settings, so you add the lines each mode needs yourself. When the Cluster lacks them, its plugin status says so ([section 5](#5-check-that-it-works)).
 
@@ -379,6 +379,8 @@ kubectl annotate cluster.postgresql.cnpg.io $CLUSTER -n $NS runbook.telemetry.ga
 On every clean stop of a plugin Pod, cnpg-i-machinery v0.4.2 logs an error-level line with the message `While terminating server` (`pkg/pluginhelper/http/server.go:222`). It logs it whenever the gRPC server's `Serve` returns something other than a closed-listener error, and a clean stop returns nil. The line is harmless; ignore it in alerts on error-level logs from the plugin.
 
 Every instance start can log an error-level `gather facts` line in the sidecar whose `error` contains `dial unix /controller/run/.s.PGSQL.5432: connect: no such file or directory`, followed about a second later by `gathered facts again`. PostgreSQL is not accepting connections yet, so the first facts round fails and the retry succeeds, which is harmless. A `gather facts` error that is not followed by `gathered facts again` is a real failure ([section 7](#7-troubleshooting)).
+
+A query from a Secret (`spec.monitoring.customQueriesSecret`) that fails with a PostgreSQL error logs `query failed` with the error `PostgreSQL error, SQLSTATE <code>` and no message, because PostgreSQL's message can quote the query. Look the code up in PostgreSQL's error codes appendix, or run the query by hand.
 
 ## 9. Restrict the plugin's network
 

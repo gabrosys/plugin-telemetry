@@ -134,8 +134,8 @@ type ColumnSpec struct {
 	// +optional
 	MetricMapping map[string]float64 `json:"metric_mapping,omitempty"`
 
-	// MetricsMapping is MetricMapping under the other spelling, the one CloudNativePG's documentation
-	// uses. MetricMapping wins when both are set.
+	// MetricsMapping is the spelling CloudNativePG's documentation uses. It is ignored, because
+	// CloudNativePG's code reads only metric_mapping.
 	//
 	// +kubebuilder:validation:MaxProperties=256
 	// +optional
@@ -147,10 +147,8 @@ type ColumnSpec struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// PgVersion is a semantic version range of PostgreSQL servers. On another version, the metric of a
-	// value column is not exported, but the column must still be in the result. It has no effect on a
-	// LABEL or DISCARD column. An invalid range is ignored with a warning, as if the field were empty.
-	// When empty, the column applies to every version.
+	// PgVersion is parsed and ignored, as in CloudNativePG, whose collector never uses it. A range that
+	// does not parse gets a load warning.
 	//
 	// +optional
 	PgVersion string `json:"pg_version,omitempty"`

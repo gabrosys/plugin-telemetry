@@ -75,6 +75,8 @@ Run `make help` to list the targets.
 - `generate`: regenerate `docs/self-metrics.md`, `docs/crd-reference.md`, the deepcopy code and the CRDs.
 - `dev-up`: create the kind environment (`CNPG_VERSION=v1.30.1|main`).
 - `e2e-<suite>`: run an e2e suite on the kind environment (`admission`, `plugin`, `collector-metrics`, `resilience`). `E2E_FOCUS=<regex>` runs matching specs only.
+- `e2e-engine`: run the engine e2e suite with Docker, without kind.
+- `e2e-matrix`: run the kind suites on one kind cluster per CNPG version (`v1.30.1`, `main`).
 
 ## Releases
 

@@ -23,9 +23,9 @@ _Appears in:_
 | `usage` _string_ | Usage is what the column is: a LABEL of every metric of the query, a COUNTER (a cumulative sum), a<br />GAUGE, a HISTOGRAM, a MAPPEDMETRIC whose text is turned into a number through MetricMapping, a<br />DURATION whose Go duration text, such as 1.5s, is turned into milliseconds, or DISCARD to ignore it. | Enum: [LABEL COUNTER GAUGE HISTOGRAM MAPPEDMETRIC DURATION DISCARD] <br /> |
 | `description` _string_ | Description is the metric's description. A LABEL or DISCARD column does not use it. | Optional: \{\} <br /> |
 | `metric_mapping` _object (keys:string, values:float)_ | MetricMapping maps the text values of a MAPPEDMETRIC column to numbers. A value it does not list<br />drops that sample. | MaxProperties: 256 <br />Optional: \{\} <br /> |
-| `metrics_mapping` _object (keys:string, values:float)_ | MetricsMapping is MetricMapping under the other spelling, the one CloudNativePG's documentation<br />uses. MetricMapping wins when both are set. | MaxProperties: 256 <br />Optional: \{\} <br /> |
+| `metrics_mapping` _object (keys:string, values:float)_ | MetricsMapping is the spelling CloudNativePG's documentation uses. It is ignored, because<br />CloudNativePG's code reads only metric_mapping. | MaxProperties: 256 <br />Optional: \{\} <br /> |
 | `name` _string_ | Name replaces the column name in the metric name: `cnpg_<query name>_<name>`. A DURATION metric<br />also ends in _milliseconds. | Optional: \{\} <br /> |
-| `pg_version` _string_ | PgVersion is a semantic version range of PostgreSQL servers. On another version, the metric of a<br />value column is not exported, but the column must still be in the result. It has no effect on a<br />LABEL or DISCARD column. An invalid range is ignored with a warning, as if the field were empty.<br />When empty, the column applies to every version. | Optional: \{\} <br /> |
+| `pg_version` _string_ | PgVersion is parsed and ignored, as in CloudNativePG, whose collector never uses it. A range that<br />does not parse gets a load warning. | Optional: \{\} <br /> |
 
 #### EnvFromSource
 

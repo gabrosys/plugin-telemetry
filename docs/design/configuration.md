@@ -22,6 +22,7 @@ The engine reads through `engine.Config`: a settings file given with `--config`,
 
 - `configmap/<name>/<key>` and `secret/<name>/<key>`: one key of a ConfigMap or Secret;
 - `metricqueryset/<name>`: the object's `spec.queries`, re-encoded as JSON, so both kinds of source go through one parser;
+- `builtin`: the built-in queries;
 - the settings themselves are named `kubernetes`.
 
 These names appear in logs, `print-config` and the `source` self-metric attribute. Cost: a rename breaks anything keyed on them. With `--config`, sources are file paths.

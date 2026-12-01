@@ -40,7 +40,7 @@ The plugin's manifests ship three ValidatingAdmissionPolicies (stable since Kube
 
 - a Pooler name ending in `.telemetry` is denied with reason `Invalid`, because a Pooler can hold a dot and CNPG would give it a ServiceAccount and Role of that name ([architecture.md](architecture.md#kubernetes)). The rule costs users nothing: CNPG can't create the Service of such a Pooler.
 
-The `admission` suite checks every rule, both outcomes, as the plugin's account on kind, on CNPG v1.30.1 and `main` and on a Kubernetes 1.34 node. `test/policy` pins the match, the bindings and the reasons.
+The `admission` suite checks every rule, both outcomes, as the plugin's account on kind, on CNPG v1.30.1 and `main` and on a Kubernetes 1.34 node. `test/policy` pins the two match conditions and the nine validation messages. The reasons and the `Deny` bindings are checked by the `admission` suite.
 
 With the policies, the plugin's own requests can mint tokens only for `*.telemetry` accounts, and it can bind a `*.telemetry` account only to the Role of that name, which for a Role the plugin writes can hold only named, read-only rules. What remains open:
 

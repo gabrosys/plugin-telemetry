@@ -82,7 +82,7 @@ type section struct {
 }
 
 var sections = []section{
-	{ComponentEngine, "Engine", "Metrics the sidecar in each instance Pod reports about itself."},
+	{ComponentEngine, "Engine", "Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list."},
 	{ComponentPlugin, "Plugin", "Metrics the plugin process reports about itself. They are exported only when `operator` gets `--metrics-endpoint`."},
 }
 

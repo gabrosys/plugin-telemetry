@@ -119,7 +119,7 @@ Result: the open-watch increase was 60 (6 per sidecar), as expected (60 +/- 5).
 
 | Quantity | Baseline window | Plugin window | Sidecar load |
 |---|---|---|---|
-| Open WATCH (start of window) | 285 | 345 | +60 (expected 60 +/- 5) |
+| Open WATCH (baseline: end of window; plugin: start of window) | 285 | 345 | +60 (expected 60 +/- 5) |
 | LIST requests | 10 | 10 | 0 |
 | WATCH requests | 1070 | 1259 | +189 (expected renewals 180 to 360) |
 
@@ -139,7 +139,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ## Per-row conversion and batching
 
-`go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/` (24 s) writes `bin/measure/bench.txt`. One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.1's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map, kept as history:
+`go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ | tee bin/measure/bench.txt` (24 s). One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.1's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map, kept as history:
 
 | Case | ns/op | B/op | allocs/op | samples/op | B per sample |
 |---|---|---|---|---|---|
@@ -206,5 +206,5 @@ Each command needs the kind cluster of its CNPG version (`KIND_CLUSTER=plugin-te
 | Sidecar at 50000 series | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=maxSeriesTotal` | 787 s (96Mi); earlier: 643 s and 775 s (64Mi), 778 s and 829 s (the earlier 96Mi runs) |
 | Plugin with 1000 Clusters | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=plugin` | 1592 s |
 | Watches | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=watches` | 3738 s |
-| Per-row cost | `go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/` | 24 s |
+| Per-row cost | `go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ \| tee bin/measure/bench.txt` | 24 s |
 | Pod shutdown | `make e2e-resilience CNPG_VERSION=v1.30.1 E2E_FOCUS='smart shutdown'` | 34 s (26 s on main) |

@@ -135,9 +135,9 @@ There are two connection modes, chosen per Cluster with the `auth` plugin parame
 
 The plugin can't add the `pg_ident` line, the `pg_hba` lines or the managed role itself, because CNPG never calls plugins to change a Cluster. The user adds them. The plugin sees the Cluster spec in every request, so its status reports when they are missing.
 
-Both modes were measured on kind, on CNPG v1.30.1 and `main`, and the `plugin` suite keeps checking them:
+Both modes were measured on kind, on CNPG v1.30.1 and `main`, and the `plugin` suite keeps checking them on the pinned system image (`Makefile:34`):
 
-- `nobody:x:65534` exists in the `postgresql:18.7` minimal, standard and system images.
+- `nobody:x:65534` exists in the `postgresql:18.7` minimal, standard and system images. This was measured once; the suite runs the system image.
 - The map in the `pg_ident` line has to be `cnpg_metrics_exporter`, not `local`. CNPG's first fixed `pg_hba` line, `local all cnpg_metrics_exporter peer map=cnpg_metrics_exporter`, comes before `local all all peer map=local`, and the fixed entry of the `cnpg_metrics_exporter` map covers only the instance manager's OS user (CNPG v1.30.1 `pkg/postgres/configuration.go:104-105,150`).
 - The instance manager creates the socket directory `/controller/run` with mode 0700, but only when it is missing (CNPG v1.30.1 `pkg/management/postgres/instance.go:537-540`). The sidecar's read-only subPath mount makes kubelet create the directory first, with the volume's mode: `drwxrwsrwx root:26`, no sticky bit. Peer mode depends on that kubelet behaviour. The `plugin` suite on `main` would catch a CNPG change that tightens the directory.
 - The sidecar is refused as `postgres` with SQLSTATE 28000 ("Peer authentication failed"); `pg_ls_waldir()` and `pg_ls_archive_statusdir()` work with `pg_monitor` alone.

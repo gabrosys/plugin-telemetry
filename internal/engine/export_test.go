@@ -114,6 +114,18 @@ func RecordResult(ctx context.Context, res executor.Result) (kept bool, runs int
 	return kept, runs, errors.Join(err, e.mp.Shutdown(ctx))
 }
 
+// RecordFromSource plans res's job as a query that source of cfg defines and records res.
+func RecordFromSource(ctx context.Context, cfg Config, source string, res executor.Result) error {
+	e, err := newEngine(ctx, Options{Config: cfg}, nil)
+	if err != nil {
+		return err
+	}
+	e.plan.current = &configuration{result: sources.Result{Entries: []sources.Entry{{Key: res.Job.Query, Source: source}}}}
+	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}})
+	e.record(ctx, res)
+	return e.mp.Shutdown(ctx)
+}
+
 // RecordAll records results in order for their planned jobs on one engine.
 func RecordAll(ctx context.Context, results ...executor.Result) error {
 	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)

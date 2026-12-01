@@ -45,8 +45,9 @@ type replanner struct {
 	generation uint64
 	digest     string // of the settings bytes, the sources and the exporter files the last reload read
 
-	mu      sync.RWMutex            // guards planned; whilePlanned holds it while a result is written
-	planned map[snapshot.Key]string // the fingerprint of each planned job
+	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
+	planned   map[snapshot.Key]string // the fingerprint of each planned job
+	sensitive map[string]bool         // the planned queries from a source cfg marks sensitive
 }
 
 func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {
@@ -274,8 +275,16 @@ func (r *replanner) publish(ctx context.Context, p planner.Plan) {
 		planned[snapshot.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
 		keep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
 	}
+	sensitive := map[string]bool{}
+	if r.current != nil {
+		for _, e := range r.current.result.Entries {
+			if r.cfg.Sensitive(e.Source) {
+				sensitive[e.Key] = true
+			}
+		}
+	}
 
-	r.setPlanned(p, planned, keep)
+	r.setPlanned(p, planned, sensitive, keep)
 
 	logger := log.FromContext(ctx)
 	for _, s := range p.Skips {
@@ -286,10 +295,10 @@ func (r *replanner) publish(ctx context.Context, p planner.Plan) {
 }
 
 // setPlanned makes planned the planned jobs and drops what p no longer has, while no result is written.
-func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, keep map[selfmetrics.QueryDatabase]bool) {
+func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, sensitive map[string]bool, keep map[selfmetrics.QueryDatabase]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.planned = planned
+	r.planned, r.sensitive = planned, sensitive
 	for _, j := range p.Jobs {
 		r.stats.QueryInterval(j.Query, j.Interval)
 	}
@@ -305,12 +314,13 @@ func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, 
 	})
 }
 
-// whilePlanned calls fn if job is in the plan with its fingerprint, and holds off replans until fn returns.
-func (r *replanner) whilePlanned(job planner.Job, fn func()) {
+// whilePlanned calls fn, with whether job's source is sensitive, if job is in the plan with its fingerprint,
+// and holds off replans until fn returns.
+func (r *replanner) whilePlanned(job planner.Job, fn func(sensitive bool)) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if fp, ok := r.planned[snapshot.Key{Query: job.Query, Database: job.Database}]; ok && fp == job.Fingerprint {
-		fn()
+		fn(r.sensitive[job.Query])
 	}
 }
 

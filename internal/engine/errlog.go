@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"errors"
+
 	"github.com/go-logr/logr"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/gabrosys/plugin-telemetry/internal/latch"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
@@ -21,10 +24,16 @@ type errorLog struct {
 }
 
 // Failed logs err unless query on database was already failing with outcome since it last succeeded.
-func (l *errorLog) Failed(log logr.Logger, query, database string, outcome selfmetrics.Outcome, err error) {
-	if l.failing.Set(failure{snapshot.Key{Query: query, Database: database}, outcome}) {
-		log.Error(err, "query failed", "query", query, "database", database, "outcome", string(outcome))
+// A PostgreSQL error of a sensitive query is logged by its SQLSTATE only.
+func (l *errorLog) Failed(log logr.Logger, query, database string, outcome selfmetrics.Outcome, err error, sensitive bool) {
+	if !l.failing.Set(failure{snapshot.Key{Query: query, Database: database}, outcome}) {
+		return
 	}
+	var pgErr *pgconn.PgError
+	if sensitive && errors.As(err, &pgErr) {
+		err = errors.New("PostgreSQL error, SQLSTATE " + pgErr.Code)
+	}
+	log.Error(err, "query failed", "query", query, "database", database, "outcome", string(outcome))
 }
 
 // Succeeded logs the recovery of query on database if it was failing, and forgets every outcome.

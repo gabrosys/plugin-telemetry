@@ -551,7 +551,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 	}
 	job := res.Job
 	logger := log.FromContext(ctx).GetLogger()
-	e.plan.whilePlanned(job, func() {
+	e.plan.whilePlanned(job, func(sensitive bool) {
 		key := snapshot.Key{Query: job.Query, Database: job.Database}
 		for reason, n := range res.Dropped {
 			if n > 0 {
@@ -573,7 +573,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 			default:
 				outcome = selfmetrics.OutcomeError
 				e.store.Fail(key)
-				e.errs.Failed(logger, job.Query, job.Database, outcome, fmt.Errorf("store the result: %w", err))
+				e.errs.Failed(logger, job.Query, job.Database, outcome, fmt.Errorf("store the result: %w", err), sensitive)
 			}
 		case selfmetrics.OutcomeCapped:
 			e.store.Fail(key)
@@ -588,12 +588,12 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 				e.requestFacts()
 			case errors.Is(res.Err, pg.ErrNoSlot):
 				e.store.Fail(key)
-				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err)
+				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err, sensitive)
 			}
 		case selfmetrics.OutcomeError, selfmetrics.OutcomeTimeout, selfmetrics.OutcomeDenied:
 			e.store.Fail(key)
 			if res.Err != nil {
-				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err)
+				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err, sensitive)
 			}
 		}
 		if res.ConnectionLost {
@@ -606,7 +606,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 
 // skipped is the scheduler's SkipFunc. It only counts: the slow run it follows has just stored its result.
 func (e *engine) skipped(job planner.Job, missed int) {
-	e.plan.whilePlanned(job, func() {
+	e.plan.whilePlanned(job, func(bool) {
 		now := e.clk.Now()
 		for range missed {
 			e.stats.QueryRun(job.Query, job.Database, selfmetrics.OutcomeSkipped, 0, now)
@@ -762,7 +762,7 @@ func (e *engine) refuse(ctx context.Context, cur *configuration, checks map[stri
 	e.factsFailures = 0
 	e.setFactsTimer(s.PlanInterval)
 	err := fmt.Errorf("%w: %s; no query runs until the role is not a superuser", planner.ErrSuperuser, s.Postgres.User)
-	e.errs.Failed(logger, factsQuery, s.Postgres.Database, selfmetrics.OutcomeDenied, err)
+	e.errs.Failed(logger, factsQuery, s.Postgres.Database, selfmetrics.OutcomeDenied, err, false)
 }
 
 // logChecks logs unreadable live checks when their error appears or changes, and once when they are readable again.

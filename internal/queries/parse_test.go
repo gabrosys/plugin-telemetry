@@ -95,22 +95,6 @@ q:
 		Expect(result["q"].Metrics[0]["v"].Usage).To(Equal(queries.Usage("GAUGE")))
 	})
 
-	It("reads metrics_mapping next to metric_mapping", func() {
-		result, err := queries.Parse([]byte(`
-q:
-  metrics:
-    - a:
-        usage: MAPPEDMETRIC
-        metrics_mapping: {up: 1}
-    - b:
-        usage: MAPPEDMETRIC
-        metric_mapping: {down: 0}
-`))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(result["q"].Metrics[0]["a"].MetricsMapping).To(Equal(map[string]any{"up": 1}))
-		Expect(result["q"].Metrics[1]["b"].MetricMapping).To(Equal(map[string]float64{"down": 0}))
-	})
-
 	DescribeTable("decodes CNPG's corpus",
 		func(file string, extract bool, queryCount int) {
 			content := fixture.Read(GinkgoTB(), "testdata", file)

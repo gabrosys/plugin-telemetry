@@ -219,7 +219,7 @@ func (d *Definition) addColumns(key string, q UserQuery, sensitive bool) {
 					d.setColumn(part)
 				}
 			case UsageMappedMetric:
-				base.Mapping = d.mapping(columnName, cm)
+				base.Mapping = maps.Clone(cm.MetricMapping)
 				d.setValue(base, metricName, cm.Description, KindGauge)
 			case UsageDuration:
 				d.setValue(base, metricName+"_milliseconds", cm.Description, KindGauge)
@@ -242,50 +242,6 @@ func (d *Definition) setValue(c Column, metric, description string, kind Kind) {
 	c.Description = description
 	c.Kind = kind
 	d.setColumn(c)
-}
-
-// mapping picks metric_mapping when the key is present, else a well-formed metrics_mapping.
-func (d *Definition) mapping(columnName string, cm ColumnMapping) map[string]float64 {
-	chosen := cm.MetricMapping
-	if cm.MetricsMapping != nil {
-		alt, ok := numberMap(cm.MetricsMapping)
-		switch {
-		case !ok:
-			d.Warnings = append(d.Warnings, fmt.Sprintf("column %q: ignoring metrics_mapping, it is not a map of numbers", columnName))
-		case cm.MetricMapping != nil:
-			d.Warnings = append(d.Warnings, fmt.Sprintf("column %q: both metric_mapping and metrics_mapping are set, using metric_mapping", columnName))
-		default:
-			chosen = alt
-		}
-	}
-
-	return maps.Clone(chosen)
-}
-
-// numberMap converts a decoded YAML mapping whose values are all numbers.
-func numberMap(v any) (map[string]float64, bool) {
-	raw, ok := v.(map[string]any)
-	if !ok {
-		return nil, false
-	}
-
-	out := make(map[string]float64, len(raw))
-	for k, val := range raw {
-		switch n := val.(type) {
-		case int:
-			out[k] = float64(n)
-		case int64:
-			out[k] = float64(n)
-		case uint64:
-			out[k] = float64(n)
-		case float64:
-			out[k] = n
-		default:
-			return nil, false
-		}
-	}
-
-	return out, true
 }
 
 // labelColumns lists the label columns in YAML order, once each, as they stand after overwrites.

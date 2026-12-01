@@ -188,6 +188,30 @@ var _ = Describe("RowSamples", func() {
 		Expect(samples[0].Value).To(Equal(1.0))
 	})
 
+	// CNPG reads only metric_mapping (parser.go:57 at v1.30.2); a MAPPEDMETRIC value missing from it is
+	// not exported (mappings.go:184-193, collector.go:619-636).
+	DescribeTable("ignores metrics_mapping, as CNPG's code does",
+		func(column string, value any, want []float64) {
+			def := rowDef("    - s: " + column + "\n")
+			Expect(def.Warnings).To(BeEmpty())
+			Expect(def.Disabled).To(BeEmpty())
+
+			samples, _ := def.RowSamples([]string{"s"}, []any{value}, nil, 0)
+			got := make([]float64, 0, len(samples))
+			for _, s := range samples {
+				got = append(got, s.Value)
+			}
+			Expect(got).To(Equal(want))
+		},
+		Entry("MAPPEDMETRIC with metrics_mapping alone", "{usage: MAPPEDMETRIC, metrics_mapping: {up: 1}}", "up", []float64{}),
+		Entry("MAPPEDMETRIC with both spellings", "{usage: MAPPEDMETRIC, metric_mapping: {up: 1}, metrics_mapping: {up: 5}}", "up", []float64{1}),
+		Entry("MAPPEDMETRIC with an empty metric_mapping", "{usage: MAPPEDMETRIC, metric_mapping: {}, metrics_mapping: {up: 1}}", "up", []float64{}),
+		Entry("GAUGE with a number", "{usage: GAUGE, metrics_mapping: {up: 1}}", 2.0, []float64{2}),
+		Entry("GAUGE with mapped text", "{usage: GAUGE, metrics_mapping: {up: 1}}", "up", []float64{}),
+		Entry("GAUGE with a malformed metrics_mapping", "{usage: GAUGE, metrics_mapping: [1, 2]}", 2.0, []float64{2}),
+		Entry("MAPPEDMETRIC with a malformed metrics_mapping", "{usage: MAPPEDMETRIC, metric_mapping: {up: 1}, metrics_mapping: up}", "up", []float64{1}),
+	)
+
 	It("reports ErrColumnMismatch when the result has a different number of columns", func() {
 		def := rowDef("    - l: {usage: LABEL}\n    - v: {usage: GAUGE}\n")
 		Expect(def.CheckColumns([]string{"l", "v"})).To(Succeed())

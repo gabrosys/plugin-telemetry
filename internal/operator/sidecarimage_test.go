@@ -87,17 +87,19 @@ var _ = Describe("ImageStore", func() {
 
 	It("is safe for concurrent use", func() {
 		store := operator.NewImageStore()
-		cm := configMap(map[string]string{operator.SidecarImageKey: valid})
+		other := "ghcr.io/gabrosys/plugin-telemetry@sha256:" + strings.Repeat("0", 64)
+		images := []string{valid, other}
 
 		var wg sync.WaitGroup
-		for range 8 {
+		for g := range 8 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer GinkgoRecover()
-				for range 1000 {
+				for i := range 1000 {
+					cm := configMap(map[string]string{operator.SidecarImageKey: images[(g+i)%2]})
 					Expect(store.Set(cm)).To(Succeed())
-					Expect(store.Image()).To(Equal(valid))
+					Expect(store.Image()).To(BeElementOf(images))
 				}
 			}()
 		}

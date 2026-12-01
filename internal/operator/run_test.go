@@ -234,6 +234,23 @@ var _ = Describe("Run", func() {
 		return grpc.NewClient(address(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
 	}
 
+	// handshake dials with cfg and reads once, so a client-certificate alert sent after a TLS 1.3 handshake surfaces.
+	handshake := func(cfg *tls.Config) error {
+		ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(raw.Close)
+		Expect(raw.SetDeadline(time.Now().Add(5 * time.Second))).To(Succeed())
+		conn := tls.Client(raw, cfg)
+		if err := conn.HandshakeContext(ctx); err != nil {
+			return err
+		}
+		_, err = conn.Read(make([]byte, 1))
+
+		return err
+	}
+
 	goodTLS := func() *tls.Config {
 		return &tls.Config{
 			Certificates: []tls.Certificate{pki.clientPair},
@@ -374,39 +391,21 @@ var _ = Describe("Run", func() {
 		It("rejects a client without a certificate", func() {
 			cfg := goodTLS()
 			cfg.Certificates = nil
-			conn, err := dial(cfg)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(conn.Close)
-			ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			_, err = identity.NewIdentityClient(conn).GetPluginMetadata(ctx, &identity.GetPluginMetadataRequest{})
-			Expect(err).To(HaveOccurred())
+			Expect(handshake(cfg)).To(MatchError(ContainSubstring("tls: certificate required")))
 		})
 
 		It("rejects a client whose certificate the CA does not trust", func() {
 			otherKey, otherDER := selfSigned(3, x509.ExtKeyUsageClientAuth, nil)
 			cfg := goodTLS()
 			cfg.Certificates = []tls.Certificate{{Certificate: [][]byte{otherDER}, PrivateKey: otherKey}}
-			conn, err := dial(cfg)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(conn.Close)
-			ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			_, err = identity.NewIdentityClient(conn).GetPluginMetadata(ctx, &identity.GetPluginMetadataRequest{})
-			Expect(err).To(HaveOccurred())
+			Expect(handshake(cfg)).To(MatchError(ContainSubstring("tls: unknown certificate authority")))
 		})
 
 		It("rejects TLS 1.2", func() {
 			cfg := goodTLS()
 			cfg.MinVersion = tls.VersionTLS12
 			cfg.MaxVersion = tls.VersionTLS12
-			conn, err := dial(cfg)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(conn.Close)
-			ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			_, err = identity.NewIdentityClient(conn).GetPluginMetadata(ctx, &identity.GetPluginMetadataRequest{})
-			Expect(err).To(HaveOccurred())
+			Expect(handshake(cfg)).To(MatchError(ContainSubstring("tls: protocol version not supported")))
 		})
 	})
 

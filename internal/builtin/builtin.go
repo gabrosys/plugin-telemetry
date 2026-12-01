@@ -33,11 +33,17 @@ type Facts struct {
 	WALSegmentSize float64 // bytes
 }
 
+// Cluster is a Cluster with the status the pinned API module lacks.
+type Cluster struct {
+	apiv1.Cluster
+	DivergedInstances int // keys of status.divergedInstances (CNPG main)
+}
+
 // Samples returns the built-ins computed outside SQL, sorted: those of c for pod (none when c is nil), and
 // postgres_version{full, cluster}. f is nil while the newest facts round failed.
 // Ported from CloudNativePG v1.30.2 (the ported code is unchanged on main bc0889a): metricserver/pg_collector.go, wal.go,
-// controller/instance_controller.go reconcileMetrics, replication/legacy.go.
-func Samples(c *apiv1.Cluster, pod, cluster string, f *Facts) []queries.Sample {
+// controller/instance_controller.go reconcileMetrics, replication/legacy.go; replicas_diverged from main 841c7be08.
+func Samples(c *Cluster, pod, cluster string, f *Facts) []queries.Sample {
 	var out []queries.Sample
 	if c != nil {
 		out = clusterSamples(c, pod, f)
@@ -59,18 +65,19 @@ func Samples(c *apiv1.Cluster, pod, cluster string, f *Facts) []queries.Sample {
 	return out
 }
 
-func clusterSamples(c *apiv1.Cluster, pod string, f *Facts) []queries.Sample {
+func clusterSamples(c *Cluster, pod string, f *Facts) []queries.Sample {
 	out := []queries.Sample{
-		gauge("replica_mode", "1 if the cluster is in replica mode, 0 otherwise", boolValue(isReplica(c))),
+		gauge("replica_mode", "1 if the cluster is in replica mode, 0 otherwise", boolValue(isReplica(&c.Cluster))),
 		gauge("fencing_on", "1 if the instance is fenced, 0 otherwise", boolValue(isFenced(c.Annotations, pod))),
-		gauge("nodes_used", nodesUsedHelp, nodesUsed(c)),
+		gauge("nodes_used", nodesUsedHelp, nodesUsed(&c.Cluster)),
+		gauge("replicas_diverged", replicasDivergedHelp, float64(c.DivergedInstances)),
 	}
 
 	syncHelp := "Number of requested synchronous replicas (synchronous_standby_names)"
 	out = append(out,
 		gauge("sync_replicas", syncHelp, float64(c.Spec.MinSyncReplicas), label("value", "min")),
 		gauge("sync_replicas", syncHelp, float64(c.Spec.MaxSyncReplicas), label("value", "max")),
-		gauge("sync_replicas", syncHelp, float64(expectedSyncReplicas(c)), label("value", "expected")),
+		gauge("sync_replicas", syncHelp, float64(expectedSyncReplicas(&c.Cluster)), label("value", "expected")),
 	)
 
 	if c.Status.CurrentPrimary == pod {
@@ -93,7 +100,7 @@ func clusterSamples(c *apiv1.Cluster, pod string, f *Facts) []queries.Sample {
 		)
 	}
 
-	size := walVolumeSize(c)
+	size := walVolumeSize(&c.Cluster)
 	segments := math.NaN()
 	if size != 0 {
 		segments = size / f.WALSegmentSize
@@ -112,6 +119,9 @@ const (
 		"A value of '1' suggests that all instances are hosted on a single node, " +
 		"implying the absence of High Availability (HA). Ideally this value " +
 		"should match the number of instances in the cluster."
+	replicasDivergedHelp = "Number of replicas that replayed WAL past the point where the current " +
+		"primary's timeline forked away from theirs. Such a replica cannot follow " +
+		"the primary and is fenced until it is rebuilt."
 )
 
 func gauge(name, help string, v float64, labels ...queries.Label) queries.Sample {

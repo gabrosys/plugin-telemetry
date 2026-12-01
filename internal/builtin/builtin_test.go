@@ -60,9 +60,9 @@ func absent(samples []queries.Sample, name string, kv ...string) {
 }
 
 // legacyCluster is CNPG's createFakeCluster (pkg/postgres/replication/suite_test.go:37-53, v1.30.2) without cluster.Default(), which the api module lacks.
-func legacyCluster(name string) *apiv1.Cluster {
+func legacyCluster(name string) *builtin.Cluster {
 	primary := fmt.Sprintf("%s-1", name)
-	c := &apiv1.Cluster{}
+	c := &builtin.Cluster{}
 	c.Name = name
 	c.Spec.Instances = 3
 	c.Spec.MaxSyncReplicas = 2
@@ -77,7 +77,7 @@ func legacyCluster(name string) *apiv1.Cluster {
 	return c
 }
 
-func expected(c *apiv1.Cluster) float64 {
+func expected(c *builtin.Cluster) float64 {
 	GinkgoHelper()
 	return value(builtin.Samples(c, podName, clusterName, nil), "sync_replicas", "value", "expected")
 }
@@ -161,6 +161,9 @@ var _ = Describe("Samples", func() {
 				"A value of '1' suggests that all instances are hosted on a single node, " +
 				"implying the absence of High Availability (HA). Ideally this value " +
 				"should match the number of instances in the cluster.",
+			"replicas_diverged": "Number of replicas that replayed WAL past the point where the current " +
+				"primary's timeline forked away from theirs. Such a replica cannot follow " +
+				"the primary and is fenced until it is rebuilt.",
 		}
 		seen := map[string]bool{}
 		for _, s := range samples {
@@ -220,6 +223,18 @@ var _ = Describe("Samples", func() {
 			c := legacyCluster(clusterName)
 			c.Status.Topology = apiv1.Topology{NodesUsed: 3}
 			Expect(value(builtin.Samples(c, podName, clusterName, nil), "nodes_used")).To(Equal(-1.0))
+		})
+	})
+
+	// CloudNativePG main 841c7be08 pg_collector.go:546-559 (collectReplicasDiverged).
+	Describe("replicas_diverged", func() {
+		It("is 0 without diverged instances", func() {
+			Expect(value(builtin.Samples(legacyCluster(clusterName), podName, clusterName, nil), "replicas_diverged")).To(BeZero())
+		})
+		It("is the number of diverged instances", func() {
+			c := legacyCluster(clusterName)
+			c.DivergedInstances = 2
+			Expect(value(builtin.Samples(c, podName, clusterName, nil), "replicas_diverged")).To(Equal(2.0))
 		})
 	})
 
@@ -358,7 +373,7 @@ var _ = Describe("Samples", func() {
 		unix := float64(time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC).Unix())
 		names := []string{"first_recoverability_point", "last_available_backup_timestamp", "last_failed_backup_timestamp"}
 
-		set := func(c *apiv1.Cluster, name, v string) {
+		set := func(c *builtin.Cluster, name, v string) {
 			switch name {
 			case "first_recoverability_point":
 				c.Status.FirstRecoverabilityPoint = v //nolint:staticcheck // the field CNPG reports

@@ -10,12 +10,11 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/cli"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
@@ -55,7 +54,7 @@ func (f *fakeKube) Name() string { return "kubernetes" }
 
 func (*fakeKube) Sensitive(string) bool { return false }
 
-func (*fakeKube) Cluster() (*apiv1.Cluster, bool) { return nil, false }
+func (*fakeKube) Cluster() (*builtin.Cluster, bool) { return nil, false }
 
 func (f *fakeKube) Settings() (settings.Settings, []byte, error) {
 	s, raw, err := f.base.Settings()

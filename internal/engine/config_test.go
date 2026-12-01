@@ -23,8 +23,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
-
 	"github.com/Masterminds/semver/v3"
 	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +33,7 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
@@ -71,7 +70,7 @@ func (c *memConfig) Name() string { return "mem" }
 
 func (*memConfig) Sensitive(string) bool { return false }
 
-func (*memConfig) Cluster() (*apiv1.Cluster, bool) { return nil, false }
+func (*memConfig) Cluster() (*builtin.Cluster, bool) { return nil, false }
 
 func (c *memConfig) Settings() (settings.Settings, []byte, error) {
 	c.mu.Lock()

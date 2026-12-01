@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
@@ -407,18 +408,18 @@ var _ = DescribeTable("FactsTimeout",
 // clusterConfig is a memConfig that watches the instance's Cluster, as kubesource.Source does.
 type clusterConfig struct {
 	*memConfig
-	cluster atomic.Pointer[apiv1.Cluster]
+	cluster atomic.Pointer[builtin.Cluster]
 }
 
-func (c *clusterConfig) Cluster() (*apiv1.Cluster, bool) {
+func (c *clusterConfig) Cluster() (*builtin.Cluster, bool) {
 	cl := c.cluster.Load()
 	return cl, cl != nil
 }
 
 // builtinCluster is Cluster c: 2 instances, sync 1/1, c-1 the current primary, a 1Gi WAL volume, both
 // instances on one node.
-func builtinCluster() *apiv1.Cluster {
-	c := &apiv1.Cluster{}
+func builtinCluster() *builtin.Cluster {
+	c := &builtin.Cluster{}
 	c.Name = "c"
 	c.Spec.Instances = 2
 	c.Spec.MinSyncReplicas = 1
@@ -476,6 +477,7 @@ func builtinValues() []builtinValue {
 		{series{"cnpg_collector_replica_mode", none}, 0},
 		{fencingOn, 0},
 		{series{"cnpg_collector_nodes_used", none}, 1},
+		{series{"cnpg_collector_replicas_diverged", none}, 0},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "min"}}, 1},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "max"}}, 1},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "expected"}}, 1},

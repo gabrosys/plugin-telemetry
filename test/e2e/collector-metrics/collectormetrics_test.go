@@ -58,12 +58,18 @@ const (
 	// (v1.30.2 pkg/management/postgres/webserver/metricserver/pg_collector.go:445-457) and
 	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1034-1040).
 	primaryOnlyOnStandby = "primary-only-on-standby"
+	// notInCNPG130: CNPG exports replicas_diverged from main 841c7be08 (pg_collector.go:215-222) and not in 1.30.
+	notInCNPG130     = "not-in-cnpg-1.30"
+	replicasDiverged = "replicas_diverged"
 )
 
 // backupTimestamps stay 0 in e2e: no state takes a backup.
 var backupTimestamps = []string{
 	"first_recoverability_point", "last_available_backup_timestamp", "last_failed_backup_timestamp",
 }
+
+// stayZero are the tallied built-ins that stay 0 in e2e: no state takes a backup or diverges a replica.
+var stayZero = append(slices.Clone(backupTimestamps), replicasDiverged)
 
 // selfMeasuring is parity.SelfMeasuring without the cnpg_collector_ prefix.
 var selfMeasuring = func() []string {
@@ -76,8 +82,8 @@ var selfMeasuring = func() []string {
 }()
 
 // tallied is CNPG's list of built-in series on PostgreSQL 18 (pg_collector.go:112-272, 320-393 and wal.go:36-61,
-// 151-222 at v1.30.2), by metric without the cnpg_collector_ prefix and, for the three metrics with a value label,
-// by that label.
+// 151-222 at v1.30.2, plus replicas_diverged from main), by metric without the cnpg_collector_ prefix and, for the
+// three metrics with a value label, by that label.
 var tallied = slices.Concat([]string{
 	"up", "postgres_version",
 	"pg_wal{count}", "pg_wal{size}", "pg_wal{min}", "pg_wal{max}", "pg_wal{keep}", "pg_wal{slots_max}",
@@ -86,7 +92,7 @@ var tallied = slices.Concat([]string{
 	"wal_records", "wal_fpi", "wal_bytes", "wal_buffers_full",
 	"sync_replicas{min}", "sync_replicas{max}", "sync_replicas{expected}", "sync_replicas{observed}",
 	"replica_mode", "fencing_on", "manual_switchover_required", "nodes_used", "lo_pages",
-}, backupTimestamps, selfMeasuring)
+}, stayZero, selfMeasuring)
 
 // frozenMetrics are the PostgreSQL-derived metrics CNPG keeps at their last value on a fenced instance
 // (pg_collector.go:402-409 at v1.30.2); sync_replicas{observed} is checked by series (observedSeries).
@@ -295,6 +301,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		}
 		if cl.Status.CurrentPrimary != pod {
 			skip[builtinPrefix+"manual_switchover_required"] = primaryOnlyOnStandby
+		}
+		if strings.HasPrefix(env.CNPGVersion, "v1.30.") {
+			skip[builtinPrefix+replicasDiverged] = notInCNPG130
 		}
 		if fenced {
 			named = nil
@@ -508,9 +517,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		judge(ctx, "failing-archive", mainName, secondPod, false)
 	}, SpecTimeout(3*time.Minute))
 
-	It("tally: every built-in was non-zero on our side in some check, but the three backup timestamps", func() {
-		backups := slices.Sorted(slices.Values(backupTimestamps))
-		Expect(zero(counts.ours)).To(Equal(backups), "never non-zero on our side")
+	It("tally: every built-in was non-zero on our side in some check, but the backup timestamps and replicas_diverged", func() {
+		zeros := slices.Sorted(slices.Values(stayZero))
+		Expect(zero(counts.ours)).To(Equal(zeros), "never non-zero on our side")
 
 		var cnpg []string
 		for _, key := range zero(counts.cnpg) {
@@ -518,7 +527,7 @@ var _ = Describe("collector-metrics", Ordered, func() {
 				cnpg = append(cnpg, key)
 			}
 		}
-		Expect(cnpg).To(Equal(backups), "never non-zero on CNPG's side, the self-measuring metrics aside")
+		Expect(cnpg).To(Equal(zeros), "never non-zero on CNPG's side, the self-measuring metrics aside")
 		AddReportEntry("tally", fmt.Sprintf("ours: %v; CNPG: %v", slices.Sorted(maps.Keys(counts.ours)), slices.Sorted(maps.Keys(counts.cnpg))))
 	})
 })

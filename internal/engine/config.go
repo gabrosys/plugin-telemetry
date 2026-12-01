@@ -7,8 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
-
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
@@ -36,7 +35,7 @@ type Config interface {
 	// Sensitive reports whether the named file holds secret data.
 	Sensitive(name string) bool
 	// Cluster returns the instance's Cluster when the Config watches one.
-	Cluster() (*apiv1.Cluster, bool)
+	Cluster() (*builtin.Cluster, bool)
 }
 
 // fileConfig reads the settings from a YAML file and every other file from the file system.
@@ -79,4 +78,4 @@ func (c fileConfig) Watch(ctx context.Context, files func() []string, notify fun
 
 func (fileConfig) Sensitive(string) bool { return false }
 
-func (fileConfig) Cluster() (*apiv1.Cluster, bool) { return nil, false }
+func (fileConfig) Cluster() (*builtin.Cluster, bool) { return nil, false }

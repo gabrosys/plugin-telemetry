@@ -18,7 +18,7 @@ CNPG operator --> plugin --> sidecar in each instance pod --> OTLP --> your coll
 
 ## Compatibility
 
-- CNPG v1.30.1 and `main`.
+- CNPG v1.30.2 and `main`.
 - Kubernetes 1.34 to 1.37.
 - PostgreSQL 18.
 - Connection modes `peer` and `password`.
@@ -73,10 +73,10 @@ Run `make help` to list the targets.
 - `test-integration`: run unit and integration tests with the race detector (needs Docker).
 - `lint`: run linters and the vulnerability scan.
 - `generate`: regenerate `docs/self-metrics.md`, `docs/crd-reference.md`, the deepcopy code and the CRDs.
-- `dev-up`: create the kind environment (`CNPG_VERSION=v1.30.1|main`).
+- `dev-up`: create the kind environment (`CNPG_VERSION=v1.30.2|main`).
 - `e2e-<suite>`: run an e2e suite on the kind environment (`admission`, `plugin`, `collector-metrics`, `resilience`). `E2E_FOCUS=<regex>` runs matching specs only.
 - `e2e-engine`: run the engine e2e suite with Docker, without kind.
-- `e2e-matrix`: run the kind suites on one kind cluster per CNPG version (`v1.30.1`, `main`).
+- `e2e-matrix`: run the kind suites on one kind cluster per CNPG version (`v1.30.2`, `main`).
 
 ## Releases
 

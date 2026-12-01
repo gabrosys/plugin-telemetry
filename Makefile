@@ -31,7 +31,7 @@ KUBECTL := $(BIN)/kubectl-$(KUBECTL_VERSION)
 CMCTL := $(BIN)/cmctl-$(CMCTL_VERSION)
 
 KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
-CNPG_VERSION ?= v1.30.1
+CNPG_VERSION ?= v1.30.2
 POSTGRES_IMAGE ?= ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453
 COLLECTOR_IMAGE ?= otel/opentelemetry-collector:0.165.0@sha256:34b24b740c3c88d3467740e8642a397c13898ef76d7295c5425164c482ed1b73
 E2E_SUITES := admission engine plugin collector-metrics resilience
@@ -94,7 +94,7 @@ image-multiarch: ## Build all platforms with an SBOM into bin/image-oci
 		--output type=oci,dest=$(BIN)/image-oci,tar=false,rewrite-timestamp=true .
 
 .PHONY: dev-up
-dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.1|main)
+dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.2|main)
 	$(DEV_ENV) hack/dev-env.sh up
 
 .PHONY: dev-down
@@ -138,7 +138,7 @@ e2e-engine: build ## Run the engine e2e suite with Docker, without kind (E2E_FOC
 	ENGINE_BIN=$(BIN)/plugin-telemetry POSTGRES_IMAGE=$(POSTGRES_IMAGE) COLLECTOR_IMAGE=$(COLLECTOR_IMAGE) \
 		$(call ginkgo-run,engine,test/e2e/engine)
 
-E2E_MATRIX_CNPG ?= v1.30.1 main
+E2E_MATRIX_CNPG ?= v1.30.2 main
 E2E_MATRIX_SUITES ?= $(KIND_E2E_SUITES)
 
 # One lane: the suites in order on one kind cluster.

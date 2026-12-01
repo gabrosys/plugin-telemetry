@@ -59,10 +59,15 @@ type observed struct {
 	gauge   metric.Float64Observable
 }
 
-// Register creates one observable instrument per catalogue entry that reads s,
+// Register creates one observable instrument per engine catalogue entry that reads s,
 // and the synchronous operation duration histogram that Export records into.
 func Register(m metric.Meter, s *Stats) error {
 	return register(m, s, ByComponent(ComponentEngine))
+}
+
+// RegisterExport is Register over the export metrics only.
+func RegisterExport(m metric.Meter, s *Stats) error {
+	return register(m, s, ByComponent(ComponentExport))
 }
 
 // register is Register over the given metrics. It fails for a counter or gauge that s

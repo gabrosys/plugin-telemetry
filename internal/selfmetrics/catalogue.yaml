@@ -63,24 +63,24 @@
   unit: ""
   description: 1 if a live check holds, 0 otherwise, from the last facts round that reached PostgreSQL (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the sidecar's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the sidecar then runs no query.
   attributes: [check]
-- component: engine
+- component: export
   name: cnpg_otel_exports_total
   instrument: counter
   unit: "{export}"
   description: Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped.
   attributes: [outcome]
-- component: engine
+- component: export
   name: cnpg_otel_last_export_success_timestamp_seconds
   instrument: gauge
   unit: s
   description: Unix time of the last export request with at least one point the backend accepted.
-- component: engine
+- component: export
   name: otel.sdk.exporter.metric_data_point.exported
   instrument: counter
   unit: "{data_point}"
   description: Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure.
   attributes: [error.type, otel.component.type, otel.component.name, server.address, server.port]
-- component: engine
+- component: export
   name: otel.sdk.exporter.operation.duration
   instrument: histogram
   unit: s

@@ -17,10 +17,6 @@ Metrics the sidecar in each instance Pod reports about itself. The sidecar also 
 | `cnpg_otel_config_duplicate_queries_total` | counter | `{query}` | `source` | Duplicate query names found while loading a source. |
 | `cnpg_otel_config_info` | gauge |  | `generation`, `hash` | Always 1; the active configuration generation and hash are attributes. |
 | `cnpg_otel_check` | gauge |  | `check` | 1 if a live check holds, 0 otherwise, from the last facts round that reached PostgreSQL (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the sidecar's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the sidecar then runs no query. |
-| `cnpg_otel_exports_total` | counter | `{export}` | `outcome` | Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped. |
-| `cnpg_otel_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last export request with at least one point the backend accepted. |
-| `otel.sdk.exporter.metric_data_point.exported` | counter | `{data_point}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure. |
-| `otel.sdk.exporter.operation.duration` | histogram | `s` | `error.type`, `http.response.status_code`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Duration of an export request after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP. |
 | `cnpg_collector_collections_total` | counter |  |  | Total number of times PostgreSQL was accessed for metrics. |
 | `cnpg_collector_collection_errors_total` | counter |  | `collector` | Total errors occurred accessing PostgreSQL for metrics. |
 | `cnpg_collector_last_collection_error` | gauge |  |  | 1 if the last collection ended with error, 0 otherwise. |
@@ -35,3 +31,14 @@ Metrics the plugin process reports about itself. They are exported only when `op
 | `cnpg_otel_plugin_hook_calls_total` | counter | `{call}` | `service`, `operation`, `outcome` | Hook calls by service (lifecycle, operator), operation (create, evaluate, set_status) and outcome (patched, unchanged, skipped, error, noop, status). Error is a failed call, including a Pod that could not get the sidecar. |
 | `cnpg_otel_plugin_hook_duration_seconds` | histogram | `s` | `service`, `operation` | Duration of hook calls, in a single bucket. |
 | `cnpg_otel_plugin_identity_reconciles_total` | counter | `{reconcile}` | `outcome`, `reason` | Identity controller reconciles by outcome (ok, error); an error carries the reason, the Kubernetes API status reason (Forbidden, AlreadyExists, ...), Timeout for a deadline, or Unknown. |
+
+## Export
+
+Metrics the sidecar and the plugin each report about their own OTLP exports, under the resource of the process that exports.
+
+| Name | Instrument | Unit | Attributes | Description |
+|---|---|---|---|---|
+| `cnpg_otel_exports_total` | counter | `{export}` | `outcome` | Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped. |
+| `cnpg_otel_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last export request with at least one point the backend accepted. |
+| `otel.sdk.exporter.metric_data_point.exported` | counter | `{data_point}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure. |
+| `otel.sdk.exporter.operation.duration` | histogram | `s` | `error.type`, `http.response.status_code`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Duration of an export request after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP. |

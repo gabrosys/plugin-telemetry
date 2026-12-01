@@ -29,6 +29,8 @@ type Component string
 const (
 	ComponentEngine Component = "engine"
 	ComponentPlugin Component = "plugin"
+	// ComponentExport is the export metrics, which the engine and the plugin both report.
+	ComponentExport Component = "export"
 )
 
 // Metric describes one self-metric.
@@ -64,11 +66,12 @@ func Catalogue() []Metric {
 	return out
 }
 
-// ByComponent returns the catalogue metrics of one component, in catalogue order.
+// ByComponent returns the catalogue metrics c reports, in catalogue order: for the engine and the
+// plugin, their own and the export metrics.
 func ByComponent(c Component) []Metric {
 	var out []Metric
 	for _, m := range Catalogue() {
-		if m.Component == c {
+		if m.Component == c || (m.Component == ComponentExport && c != ComponentExport) {
 			out = append(out, m)
 		}
 	}
@@ -84,6 +87,7 @@ type section struct {
 var sections = []section{
 	{ComponentEngine, "Engine", "Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list."},
 	{ComponentPlugin, "Plugin", "Metrics the plugin process reports about itself. They are exported only when `operator` gets `--metrics-endpoint`."},
+	{ComponentExport, "Export", "Metrics the sidecar and the plugin each report about their own OTLP exports, under the resource of the process that exports."},
 }
 
 // Render writes the Markdown catalogue to w, one section with a table per component.

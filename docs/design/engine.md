@@ -71,7 +71,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 - If a run is still going when the next one is due, the next is skipped and counted.
 - A run waits for a pool slot for at most its interval (the query timeout when the job has none), and its deadline starts once it holds the slot. A run that gets no slot in time is skipped and counted, and stops its series like a timeout (`internal/executor/executor.go:115-143`, `internal/engine/engine.go:554-565`). A pool swap wakes every run waiting for a slot in the earlier pool at once: the run ends as `skipped`, and the job's next run uses the new pool.
 - A failed query keeps its share of `maxSeriesTotal` until its next success, or until a plan change drops its entry. The failure stops the export of its series but not the entry's size in the total that the cap counts (`internal/snapshot/snapshot.go:86-98,161-182`). The same entry keeps the counters' start times across the failure ([Export](#export)), and the next success replaces it.
-- Queries run one at a time per database. Pipelined batches stay out: the measurements show no skipped run and 0.7m of CPU ([performance.md](performance.md)).
+- Queries run one at a time per database, without pipelined batches: the measurements show no skipped run and 0.7m of CPU ([performance.md](performance.md)).
 
 ## Execution
 
@@ -144,7 +144,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 
   The fixed attributes above win, then the `cnpg.cluster.label.*` attributes, then `resourceAttributes`, then `OTEL_RESOURCE_ATTRIBUTES`. `k8s.cluster.name` is not set by the sidecar; a `resourceAttributes` entry sets it.
 
-A series that disappears can't be marked stale, because the Go SDK has no flags field. Backends see it age out instead. The docs say so.
+A series that disappears can't be marked stale, because the Go SDK has no flags field, so backends see it age out. The runbook tells operators so ([runbook.md](../runbook.md#6-notice-a-quiet-sidecar)).
 
 ## Built-in `cnpg_collector_*` metrics
 

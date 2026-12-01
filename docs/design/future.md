@@ -9,7 +9,7 @@ The plugin exports metrics only. This file holds what is known about the other t
 - A plugin that gives one place to configure metrics and logs would have to:
   - inject the signal-specific `OTEL_EXPORTER_OTLP_LOGS_*` variables, not the generic ones; over HTTP the endpoint includes `/v1/logs`;
   - patch Jobs as well, because initdb, join, pgbasebackup, restore, snapshot restore and upgrade export logs too and get their env through `CreatePodEnvConfig` (CNPG `e9eec0d` `pkg/specs/jobs.go:442`); Poolers are outside CNPG-I;
-  - define its precedence over `spec.env`. The proposal is that the plugin's entries come after it and win.
+  - define its precedence over `spec.env`. The plugin's entries would come after it and win.
 - A header token in the `postgres` env is visible to every PostgreSQL child process. mTLS or a file-based credential avoids that.
 - Before CNPG 1.31 a sidecar cannot collect the logs. The instance manager is the only reader of the PostgreSQL log pipes, and stdout is not visible from inside the Pod.
 

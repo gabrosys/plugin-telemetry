@@ -49,9 +49,9 @@ With the policies, the plugin's own requests can mint tokens only for `*.telemet
 - Deletes. The plugin may delete any `*.telemetry` ServiceAccount, Role or RoleBinding. That is denial of service, not escalation. No CNPG object has such a name, and the plugin's own `plugin-telemetry` objects don't end in `.telemetry`.
 - A `*.telemetry` account that someone else created and bound to broader rights, which the plugin can write a token Secret for. Anyone who may create ServiceAccounts can create one, and such an account inherits every right bound to the groups `system:serviceaccounts` and `system:serviceaccounts:<namespace>` ([docs/security.md](../security.md)).
 
-Alternatives set aside:
+Alternatives not built:
 
-- A config service: the plugin serves each sidecar's configuration over TLS, authenticated by a projected token with the plugin as audience, so it writes nothing and the sidecar has no API rights. It puts the plugin in the data path and needs ClusterTrustBundle projection, GA and on by default only from Kubernetes 1.37, while CNPG 1.30 supports 1.34 to 1.36 ([plugin.md](plugin.md#kubernetes-versions)). Cost of setting it aside: the plugin keeps write rights on Secrets, ServiceAccounts, Roles and RoleBindings, which the admission policies bound.
+- A config service: the plugin serves each sidecar's configuration over TLS, authenticated by a projected token with the plugin as audience, so it writes nothing and the sidecar has no API rights. It puts the plugin in the data path and needs ClusterTrustBundle projection, GA and on by default only from Kubernetes 1.37, while CNPG 1.30 supports 1.34 to 1.36 ([plugin.md](plugin.md#kubernetes-versions)). Cost of not building it: the plugin keeps write rights on Secrets, ServiceAccounts, Roles and RoleBindings, which the admission policies bound.
 - An administrator applies each Cluster's identity: no plugin rights, but a manual update whenever a Cluster's query lists change.
 - Reading only the plugin's own CRs: an incompatible change that doesn't remove the token creation.
 

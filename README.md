@@ -13,7 +13,7 @@ CNPG operator --> plugin --> sidecar in each instance pod --> OTLP --> your coll
 - Queries use CNPG's custom-query format, from the Cluster's monitoring ConfigMaps and Secrets or from a `MetricQuerySet`.
 - The `cnpg_collector_*` built-in metrics are reproduced.
 - Each query or group of queries has its own collection interval, and exports run on a separate cadence.
-- Configuration reloads while the pod runs. PostgreSQL does not restart.
+- Configuration reloads while the pod runs, without a PostgreSQL restart.
 - The sidecar connects to PostgreSQL with a read-only role and reads the Kubernetes API with its own narrow token.
 
 ## Compatibility
@@ -22,7 +22,7 @@ CNPG operator --> plugin --> sidecar in each instance pod --> OTLP --> your coll
 - Kubernetes 1.34 to 1.37.
 - PostgreSQL 18.
 - Connection modes `peer` and `password`.
-- OpenShift through `password` mode. Untested.
+- OpenShift through `password` mode, untested.
 
 ## Opt in
 

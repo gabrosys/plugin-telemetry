@@ -93,8 +93,8 @@ func dynamicWatcher(client dynamic.Interface) watcher {
 		}
 
 		// A panic on the goroutine that runs the informer cancels the watch and reports crashed, so the
-		// Source starts it again; a panic on client-go's own goroutines, such as the reflector's, is not
-		// recovered.
+		// Source starts it again; client-go's own goroutines, such as the reflector's, only log a panic
+		// because the instance command sets utilruntime.ReallyCrash to false.
 		go func() {
 			if safe.Call(logger, "informer of "+gvr.Resource+" "+name, func() { informer.RunWithContext(ctx) }) {
 				cancel()

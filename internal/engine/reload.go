@@ -152,9 +152,11 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 	return nil
 }
 
-// recordLoad counts and logs the outcome of each source.
+// recordLoad counts and logs the outcome of each source and drops the series of the sources gone.
 func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
+	keep := map[string]bool{r.cfg.Name(): true}
 	for _, st := range res.Status {
+		keep[st.Source] = true
 		r.stats.ConfigLoad(st.Source, loadOutcome(st.Outcome), len(st.Duplicates))
 		switch st.Outcome {
 		case sources.OutcomeMissing:
@@ -170,6 +172,7 @@ func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
 			logger.Warning("query source overrides earlier queries", "source", st.Source, "queries", st.Duplicates)
 		}
 	}
+	r.stats.RetainSources(keep)
 }
 
 // loadOutcome maps the outcome of a source to the self-metric outcome: ok, denied, or error.

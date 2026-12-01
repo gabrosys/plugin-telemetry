@@ -653,6 +653,31 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		Expect(h.debounceTimers()).To(Equal(armed + 1))
 	})
 
+	It("drops the load series of a source that leaves the configuration at the next export", func() {
+		h := run(func(url string) *memConfig {
+			files := httpFiles()
+			files["/mem/extra.yaml"] = gamma
+			doc := strings.Replace(httpSettings(url), "  - /mem/queries.yaml\n", "  - /mem/queries.yaml\n  - /mem/extra.yaml\n", 1)
+			return newMemConfig(doc, files)
+		}, unreachable)
+		extra := map[string]string{"source": "/mem/extra.yaml"}
+		h.advance(h.has("cnpg_otel_config_loads_total", map[string]string{"source": "/mem/extra.yaml", "outcome": "ok"}, 1))
+
+		h.cfg.set(func() { h.cfg.doc = strings.Replace(h.cfg.doc, "  - /mem/extra.yaml\n", "", 1) })
+		h.reload()
+		h.advance(h.has("cnpg_otel_config_info", generation("2"), 1))
+		since := len(h.requests())
+		h.advance(func() bool { return len(h.requests()) > since })
+
+		var left []point
+		for _, p := range requestPoints(h.requests()[len(h.requests())-1], "cnpg_otel_config_loads_total") {
+			if matches(p.attrs, extra) {
+				left = append(left, p)
+			}
+		}
+		Expect(left).To(BeEmpty())
+	})
+
 	It("reloads on a settings or sources change and not on identical bytes", func() {
 		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
 		loads := map[string]string{"source": "mem", "outcome": "ok"}

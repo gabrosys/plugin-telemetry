@@ -46,7 +46,7 @@ With the policies, the plugin's own requests can mint tokens only for `*.telemet
 
 - A compromised plugin can still read every ConfigMap and Secret, because its ClusterRole has no name limit on reads, and it can grant reads of named objects.
 - A binding to a foreign `*.telemetry` Role. If a third party has written a Role named `<x>.telemetry` whose write rules the plugin also holds, the plugin can bind `<x>.telemetry` to it, because a policy on the binding can't read the Role's rules. RBAC refuses CNPG's own instance Roles here, since they hold rules the plugin lacks (`clusters/status` update, `events` create).
-- Deletes. The plugin may delete any `*.telemetry` ServiceAccount, Role or RoleBinding. That is denial of service, not escalation. No CNPG object has such a name, and the plugin's own `plugin-telemetry` objects don't end in `.telemetry`.
+- Deletes. The plugin may delete any `*.telemetry` ServiceAccount, Role or RoleBinding. That is a denial of service that grants no right. No CNPG object has such a name, and the plugin's own `plugin-telemetry` objects don't end in `.telemetry`.
 - A `*.telemetry` account that someone else created and bound to broader rights, which the plugin can write a token Secret for. Anyone who may create ServiceAccounts can create one, and such an account inherits every right bound to the groups `system:serviceaccounts` and `system:serviceaccounts:<namespace>` ([docs/security.md](../security.md)).
 
 Alternatives not built:

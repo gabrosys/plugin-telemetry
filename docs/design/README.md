@@ -34,7 +34,7 @@ It is a proof of concept held to production standards: tests first, security fir
 ## Targets
 
 - CNPG v1.30.x and `main`. The test suites run on v1.30.2 and on `main`.
-- PostgreSQL 18 and 19. PostgreSQL 18 is tested on both CNPG versions with the pinned 18.7 image (`Makefile:35`). PostgreSQL 19 is tested with the pinned 19.0 image (`Makefile:36`): the integration tests, the `engine` suite, and the kind suites on the CNPG `main` lane only. CNPG 1.31 supports it, and so does `main` since v1.31.0-rc1 (CNPG v1.31.0-rc1 `docs/src/supported_releases.md:92,94`), while CNPG 1.30.x supports PostgreSQL 15 to 18 (CNPG v1.30.2 `docs/src/supported_releases.md:92`).
+- PostgreSQL 18 and 19. `PG_MAJOR` picks the pinned 18.7 image, the default, or the 19.0 image (`Makefile:35-39`) for the integration tests, the `engine` suite and the kind suites. The e2e matrix runs 18.7 on both CNPG versions, and 19.0 runs on the CNPG `main` lane only ([testing.md](testing.md#e2e-suites)). CNPG `main` and v1.31.0-rc1 support it (CNPG v1.31.0-rc1 `docs/src/supported_releases.md:92,94`), while CNPG 1.30.x supports PostgreSQL 15 to 18 (CNPG v1.30.2 `docs/src/supported_releases.md:92`).
 - Kubernetes 1.37.0 in the kind environment and the e2e matrix (`Makefile:25`). Kubernetes 1.34 is the floor; a lane on a 1.34 node runs the `admission` suite and the `peer` container of the `plugin` suite on demand ([plugin.md](plugin.md#kubernetes-versions)).
 - OpenShift through the `password` connection mode, untested.
 

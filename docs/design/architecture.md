@@ -135,7 +135,7 @@ There are two connection modes, chosen per Cluster with the `auth` plugin parame
 
 The plugin can't add the `pg_ident` line, the `pg_hba` lines or the managed role itself, because CNPG never calls plugins to change a Cluster. The user adds them. The plugin sees the Cluster spec in every request, so its status reports when they are missing. A missing `CONNECT` grant lives in the catalog, not in the spec, so only the sidecar's `gather facts` error shows it.
 
-Both modes were measured on kind, on CNPG v1.30.1 and `main`, and the `plugin` suite keeps checking them on the pinned system image (`Makefile:35`):
+Both modes were measured on kind, on CNPG v1.30.1 and `main`, and the `plugin` suite keeps checking them on the pinned system image (`Makefile:37-38`):
 
 - `nobody:x:65534` exists in the `postgresql:18.7` and `postgresql:19.0` minimal, standard and system images. This was checked once per version; the suite runs the system image.
 - The map in the `pg_ident` line has to be `cnpg_metrics_exporter`, not `local`. CNPG's first fixed `pg_hba` line, `local all cnpg_metrics_exporter peer map=cnpg_metrics_exporter`, comes before `local all all peer map=local`, and the fixed entry of the `cnpg_metrics_exporter` map covers only the instance manager's OS user (CNPG v1.30.2 `pkg/postgres/configuration.go:102-103,148`).

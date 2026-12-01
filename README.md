@@ -71,6 +71,7 @@ Run `make help` to list the targets.
 - `build`: build `bin/plugin-telemetry` and compile every package.
 - `test`: run unit tests with the race detector.
 - `test-integration`: run unit and integration tests with the race detector (needs Docker).
+- `PG_MAJOR=18|19`: the PostgreSQL image of `test-integration`, `e2e-engine` and the kind targets, 18 by default. With 19 the kind targets need `CNPG_VERSION=main`.
 - `lint`: run linters and the vulnerability scan.
 - `generate`: regenerate `docs/self-metrics.md`, `docs/crd-reference.md`, the deepcopy code and the CRDs.
 - `dev-up`: create the kind environment (`CNPG_VERSION=v1.30.2|main`).

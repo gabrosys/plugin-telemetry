@@ -14,6 +14,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
 	"github.com/gabrosys/plugin-telemetry/internal/cli"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
@@ -152,6 +153,36 @@ var _ = Describe("instance in Kubernetes mode", func() {
 		src.mu.Lock()
 		defer src.mu.Unlock()
 		Expect(src.started).To(Equal(1))
+	})
+
+	It("makes client-go recover its goroutine panics before the Kubernetes source exists", func() {
+		setKubeEnv()
+		prev := utilruntime.ReallyCrash
+		DeferCleanup(func() { utilruntime.ReallyCrash = prev })
+		utilruntime.ReallyCrash = true
+		src := newFakeKube("engine-valid.yaml", nil, nil)
+		var crashAtStart []bool
+		DeferCleanup(cli.SetKubeSources(
+			func(kubesource.Options) cli.KubeSource {
+				crashAtStart = append(crashAtStart, utilruntime.ReallyCrash)
+				return src
+			},
+			func(context.Context, kubesource.Options, time.Duration) (engine.Config, error) {
+				return nil, errors.New("unexpected snapshot")
+			}))
+		DeferCleanup(cli.SetMemlimit(func(func(string) ([]byte, error), func(string) string) (int64, error) { return 0, nil }))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := execute(ctx, "--log-destination", filepath.Join(GinkgoT().TempDir(), "log.json"), "instance")
+			done <- err
+		}()
+		Eventually(func() int { src.mu.Lock(); defer src.mu.Unlock(); return src.started }).WithTimeout(10 * time.Second).Should(Equal(1))
+		cancel()
+		Eventually(done, 20*time.Second).Should(Receive(BeNil()))
+
+		Expect(crashAtStart).To(Equal([]bool{false}))
 	})
 
 	It("idles instead of exiting when the Kubernetes source panics", func() {

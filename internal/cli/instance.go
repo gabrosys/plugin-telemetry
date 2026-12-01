@@ -14,6 +14,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
@@ -123,6 +124,8 @@ func newInstanceCommand() *cobra.Command {
 
 				return nil
 			}
+			// client-go's HandleCrash logs a panic in its goroutines instead of re-panicking.
+			utilruntime.ReallyCrash = false
 			src := newKubeSource(o)
 			if err := runEngine(ctx, src, src.Start); err != nil {
 				logger.Error(err, "the metrics engine stopped")

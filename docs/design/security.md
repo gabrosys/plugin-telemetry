@@ -6,7 +6,7 @@ The operator-facing guide is [docs/security.md](../security.md). This file holds
 
 | Asset | Protection |
 |---|---|
-| PostgreSQL data and superuser | Peer mode: the sidecar's OS user maps only to `cnpg_metrics_exporter` (`pg_monitor`). Password mode: a dedicated `pg_monitor` role that `pg_hba` limits to localhost. In both, sessions are read-only and there is no PGDATA mount |
+| PostgreSQL data and superuser | Peer mode: the sidecar's OS user maps only to `cnpg_metrics_exporter` (`pg_monitor`). Password mode: a dedicated `pg_monitor` role that `pg_hba` limits to localhost. In both, sessions are read-only and there is no PGDATA mount. The reserved-connection setup adds `pg_use_reserved_connections`, which grants slots and no data: whoever can already log in as the role can also fill the reserve, which costs the sidecar its slots and leaves `superuser_reserved_connections` to superusers |
 | Cluster Secrets (passwords, certificates, backup credentials) | The sidecar has its own token, limited to the named query ConfigMaps and Secrets, the exporter Secrets, its Cluster and the plugin's CRs. It never gets the Pod token |
 | Kubernetes control plane | The sidecar can't write anything. The plugin's broad RBAC sits in one hardened Deployment with no tenant ingress |
 | Data in transit | TLS to the collector, optional mTLS; headers come from a Secret, never from the Cluster spec |

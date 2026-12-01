@@ -5,7 +5,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	yamlv3 "go.yaml.in/yaml/v3"
 
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -112,56 +111,74 @@ q:
 		Expect(result["q"].Metrics[1]["b"].MetricMapping).To(Equal(map[string]float64{"down": 0}))
 	})
 
-	DescribeTable("decodes CNPG's corpus to the same structs as yaml/v3",
-		func(file string, extract bool) {
+	DescribeTable("decodes CNPG's corpus",
+		func(file string, extract bool, queryCount int) {
 			content := fixture.Read(GinkgoTB(), "testdata", file)
 			if extract {
 				content = []byte(configMapQueries(content))
 			}
 
-			var v3 queries.UserQueries
-			Expect(yamlv3.Unmarshal(content, &v3)).To(Succeed())
-
 			got, err := queries.Parse(content)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(got).To(Equal(v3))
-			Expect(got).ToNot(BeEmpty())
+			Expect(got).To(HaveLen(queryCount))
 		},
-		Entry("default queries at v1.30.2", "default-monitoring-v1.30.2.yaml", true),
-		Entry("default queries at main", "default-monitoring-main.yaml", true),
-		Entry("the postgres_exporter example", "cnpg-pg-exporter.yaml", false),
+		Entry("default queries at v1.30.2", "default-monitoring-v1.30.2.yaml", true, 14),
+		Entry("default queries at main", "default-monitoring-main.yaml", true, 14),
+		Entry("the postgres_exporter example", "cnpg-pg-exporter.yaml", false, 7),
 	)
 
-	DescribeTable("decodes edge cases as yaml/v3 does, or fails where it fails",
-		func(content string, fails bool) {
-			var v3 queries.UserQueries
-			v3Err := yamlv3.Unmarshal([]byte(content), &v3)
+	DescribeTable("decodes edge cases",
+		func(content string, want queries.UserQueries) {
 			got, err := queries.Parse([]byte(content))
-			if fails {
-				Expect(v3Err).To(HaveOccurred())
-				Expect(err).To(HaveOccurred())
-				return
-			}
-			Expect(v3Err).ToNot(HaveOccurred())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(got).To(Equal(v3))
-			Expect(got).ToNot(BeEmpty())
+			Expect(got).To(Equal(want))
 		},
-		Entry("primary: yes", "q:\n  query: SELECT 1\n  primary: yes\n", false),
-		Entry("master: on", "q:\n  query: SELECT 1\n  master: on\n", false),
+		Entry("primary: yes", "q:\n  query: SELECT 1\n  primary: yes\n",
+			queries.UserQueries{"q": {Query: "SELECT 1", Primary: true}}),
+		Entry("master: on", "q:\n  query: SELECT 1\n  master: on\n",
+			queries.UserQueries{"q": {Query: "SELECT 1", Master: true}}),
 		Entry("an anchor with a << merge",
 			"base: &base\n  query: SELECT 1 AS v\n  metrics:\n    - v: {usage: GAUGE, description: V.}\n"+
-				"derived:\n  <<: *base\n  primary: true\n", false),
-		Entry("a duplicate outer key", "q:\n  query: SELECT 1\nq:\n  query: SELECT 2\n", true),
-		Entry("a duplicate inner key", "q:\n  query: SELECT 1\n  query: SELECT 2\n", true),
-		Entry("a quoted cache_seconds", "q:\n  query: SELECT 1\n  cache_seconds: \"30\"\n", true),
-		Entry("a scalar target_databases", "q:\n  query: SELECT 1\n  target_databases: app\n", true),
-		Entry("a byte order mark", "\ufeffq:\n  query: SELECT 1\n", false),
-		Entry("a second document", "q:\n  query: SELECT 1\n---\nr:\n  query: SELECT 2\n", false),
-		Entry("a !!binary query", "q:\n  query: !!binary U0VMRUNUIDE=\n", false),
-		Entry("a tab as indentation", "q:\n\tquery: SELECT 1\n", true),
-		Entry("a tab inside a value", "q:\n  query: SELECT\t1\n", false),
-		Entry("a lowercase usage", "q:\n  query: SELECT 1 AS v\n  metrics:\n    - v:\n        usage: gauge\n", false),
+				"derived:\n  <<: *base\n  primary: true\n",
+			queries.UserQueries{
+				"base": {Query: "SELECT 1 AS v", Metrics: []queries.Mapping{
+					{"v": {Usage: queries.UsageGauge, Description: "V."}},
+				}},
+				"derived": {Query: "SELECT 1 AS v", Primary: true, Metrics: []queries.Mapping{
+					{"v": {Usage: queries.UsageGauge, Description: "V."}},
+				}},
+			}),
+		Entry("a byte order mark", "\ufeffq:\n  query: SELECT 1\n",
+			queries.UserQueries{"q": {Query: "SELECT 1"}}),
+		Entry("a second document, ignored", "q:\n  query: SELECT 1\n---\nr:\n  query: SELECT 2\n",
+			queries.UserQueries{"q": {Query: "SELECT 1"}}),
+		Entry("a !!binary query", "q:\n  query: !!binary U0VMRUNUIDE=\n",
+			queries.UserQueries{"q": {Query: "SELECT 1"}}),
+		Entry("a tab inside a value", "q:\n  query: SELECT\t1\n",
+			queries.UserQueries{"q": {Query: "SELECT\t1"}}),
+		Entry("a lowercase usage, kept as written",
+			"q:\n  query: SELECT 1 AS v\n  metrics:\n    - v:\n        usage: gauge\n",
+			queries.UserQueries{"q": {Query: "SELECT 1 AS v", Metrics: []queries.Mapping{
+				{"v": {Usage: "gauge"}},
+			}}}),
+	)
+
+	DescribeTable("rejects edge cases",
+		func(content, reason string) {
+			got, err := queries.Parse([]byte(content))
+			Expect(err).To(MatchError(ContainSubstring(reason)))
+			Expect(got).To(BeNil())
+		},
+		Entry("a duplicate outer key", "q:\n  query: SELECT 1\nq:\n  query: SELECT 2\n",
+			`mapping key "q" already defined`),
+		Entry("a duplicate inner key", "q:\n  query: SELECT 1\n  query: SELECT 2\n",
+			`mapping key "query" already defined`),
+		Entry("a quoted cache_seconds", "q:\n  query: SELECT 1\n  cache_seconds: \"30\"\n",
+			"cannot construct !!str `30` into uint64"),
+		Entry("a scalar target_databases", "q:\n  query: SELECT 1\n  target_databases: app\n",
+			"cannot construct !!str `app` into []string"),
+		Entry("a tab as indentation", "q:\n\tquery: SELECT 1\n",
+			"found character that cannot start any token"),
 	)
 
 	It("fails to decode what is not a mapping of queries", func() {

@@ -99,15 +99,17 @@ var _ = Describe("Run", func() {
 		Expect(rep.Postgres.Error).To(ContainSubstring("PGAPPNAME"))
 	})
 
-	It("reports an empty token directory in kube.error", func(ctx SpecContext) {
+	It("returns an error for an empty TokenDir", func(ctx SpecContext) {
+		GinkgoT().Chdir(GinkgoT().TempDir())
 		rep := preflight.Run(ctx, preflight.Config{
 			PodTokenDir: GinkgoT().TempDir(),
 			Kube:        true,
 			APIServer:   "https://127.0.0.1:1",
-			Postgres:    preflight.PostgresConfig{Host: "127.0.0.1", Port: 1, User: "u", Database: "postgres"},
+			Postgres:    preflight.PostgresConfig{Host: "127.0.0.1", Port: 1, User: "u", Database: "postgres", PasswordSecret: "pw"},
 		})
 		Expect(rep.Kube).NotTo(BeNil())
-		Expect(rep.Kube.Error).NotTo(BeEmpty())
+		Expect(rep.Kube.Error).To(Equal("TokenDir is empty"))
 		Expect(rep.Kube.ClusterReadable).To(BeFalse())
+		Expect(rep.Postgres.Error).To(ContainSubstring("TokenDir is empty"))
 	})
 })

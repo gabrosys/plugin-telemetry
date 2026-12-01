@@ -26,6 +26,7 @@ var (
 	errSecretNeedsKube = errors.New("read password secret: kubernetes checks are disabled")
 	errNoAPIServer     = errors.New("api server address is empty: KUBERNETES_SERVICE_HOST or KUBERNETES_SERVICE_PORT is unset")
 	errNoPasswordKey   = errors.New("secret has no password key")
+	errNoTokenDir      = errors.New("TokenDir is empty")
 )
 
 // checkKube runs the Kubernetes checks with the sidecar token. The returned
@@ -46,6 +47,9 @@ func checkKube(ctx context.Context, cfg Config) (rep *KubeReport, password strin
 
 	if cfg.APIServer == "" {
 		return fail(errNoAPIServer)
+	}
+	if cfg.TokenDir == "" {
+		return fail(errNoTokenDir)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, kubeTimeout)

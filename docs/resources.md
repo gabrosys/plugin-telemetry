@@ -49,7 +49,7 @@ Setup: a `MetricQuerySet` `synthetic` of five queries, each returning 4800 rows 
 
 ### Result at 64Mi: missed, twice
 
-With a 64Mi limit, the kernel's OOM killer ended the sidecar (`lastState.terminated.reason: OOMKilled`) in both runs; the default is 96Mi. Both runs are kept as history: `bin/measure/series-v1.30.1-64Mi-first.json` (first run, without the pooled `pgtype.Map`, see [Allocation](#allocation)) and `bin/measure/series-v1.30.1-64Mi-rerun.json` (rerun, with it).
+With a 64Mi limit, the kernel's OOM killer ended the sidecar (`lastState.terminated.reason: OOMKilled`) in both runs; the default is 96Mi. Both runs are kept as history: the first ran without the pooled `pgtype.Map` ([Allocation](#allocation)), the rerun with it.
 
 | Quantity | First run | Rerun |
 |---|---|---|
@@ -66,7 +66,7 @@ The sidecar sets `GOMEMLIMIT` to 80% of its limit (`internal/memlimit/memlimit.g
 
 ### Result at 96Mi: met
 
-The default `sidecarMemory` is 96Mi (100663296 B), sized so that the default `maxSeriesTotal` of 50000 fits without being lowered. `GOMEMLIMIT` is then 80530636 B (80.5 MB). Run: `bin/measure/series-v1.30.1.json`, 787 s. Two earlier 96Mi runs read a highest 77631488 B (74.0 MiB) and 78082048 B (74.5 MiB).
+The default `sidecarMemory` is 96Mi (100663296 B), sized so that the default `maxSeriesTotal` of 50000 fits without being lowered. `GOMEMLIMIT` is then 80530636 B (80.5 MB). The run took 787 s. Two earlier 96Mi runs read a highest 77631488 B (74.0 MiB) and 78082048 B (74.5 MiB).
 
 | Quantity | Measured | Target |
 |---|---|---|
@@ -150,7 +150,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ### Allocation
 
-The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (`internal/queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op (`bin/measure/bench-after.txt`).
+The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (`internal/queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op.
 
 At v0.5.0 (median of 5 runs):
 

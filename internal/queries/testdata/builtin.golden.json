@@ -2,29 +2,7 @@
   {
     "cacheSeconds": 0,
     "disabled": "",
-    "key": "collector",
-    "labels": [
-      "datname"
-    ],
-    "metrics": [
-      {
-        "kind": "gauge",
-        "name": "cnpg_collector_lo_pages",
-        "usage": "GAUGE"
-      }
-    ],
-    "namespace": "cnpg_collector",
-    "primaryOnly": false,
-    "runOnServer": "",
-    "targetDatabases": [
-      "*"
-    ],
-    "warnings": null
-  },
-  {
-    "cacheSeconds": 0,
-    "disabled": "",
-    "key": "collector_pg_stat_wal",
+    "key": "builtin/collector_pg_stat_wal",
     "labels": [
       "stats_reset"
     ],
@@ -59,7 +37,7 @@
   {
     "cacheSeconds": 0,
     "disabled": "",
-    "key": "collector_pg_stat_wal_17",
+    "key": "builtin/collector_pg_stat_wal_17",
     "labels": [
       "stats_reset"
     ],
@@ -94,7 +72,7 @@
   {
     "cacheSeconds": 0,
     "disabled": "",
-    "key": "collector_pg_wal",
+    "key": "builtin/collector_pg_wal",
     "labels": [
       "value"
     ],
@@ -114,7 +92,7 @@
   {
     "cacheSeconds": 0,
     "disabled": "",
-    "key": "collector_pg_wal_archive_status",
+    "key": "builtin/collector_pg_wal_archive_status",
     "labels": [
       "value"
     ],
@@ -134,7 +112,7 @@
   {
     "cacheSeconds": 0,
     "disabled": "",
-    "key": "collector_sync_replicas",
+    "key": "builtin/collector_sync_replicas",
     "labels": [
       "value"
     ],
@@ -149,6 +127,28 @@
     "primaryOnly": true,
     "runOnServer": "",
     "targetDatabases": null,
+    "warnings": null
+  },
+  {
+    "cacheSeconds": 0,
+    "disabled": "",
+    "key": "collector",
+    "labels": [
+      "datname"
+    ],
+    "metrics": [
+      {
+        "kind": "gauge",
+        "name": "cnpg_collector_lo_pages",
+        "usage": "GAUGE"
+      }
+    ],
+    "namespace": "cnpg_collector",
+    "primaryOnly": false,
+    "runOnServer": "",
+    "targetDatabases": [
+      "*"
+    ],
     "warnings": null
   }
 ]

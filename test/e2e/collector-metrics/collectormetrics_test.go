@@ -488,6 +488,8 @@ var _ = Describe("collector-metrics", Ordered, func() {
 	}, SpecTimeout(6*time.Minute))
 
 	It("failing archive: pg_wal_archive_status{ready} counts the segments waiting for the archive", func(ctx SpecContext) {
+		// The failing archive uses the in-tree barmanObjectStore,
+		// which CNPG removes in 1.32.0.
 		patchCluster(ctx, mainName, map[string]any{"spec": map[string]any{"backup": map[string]any{
 			"barmanObjectStore": map[string]any{
 				"destinationPath": "s3://cm-unreachable/",

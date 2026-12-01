@@ -261,6 +261,23 @@ func (s *Stats) Retain(keep map[QueryDatabase]bool) {
 	maps.DeleteFunc(s.interval, func(query string, _ float64) bool { return !planned[query] })
 }
 
+// RetainSources drops the load and duplicate series of every source not in keep.
+func (s *Stats) RetainSources(keep map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.loads, func(k loadKey, _ int64) bool { return !keep[k.source] })
+	maps.DeleteFunc(s.dups, func(source string, _ int64) bool { return !keep[source] })
+}
+
+// RetainEndpoint drops the exported points of every exporter but the one given.
+func (s *Stats) RetainEndpoint(componentType, address string, port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.exported, func(k pointKey, _ int64) bool {
+		return k.componentType != componentType || k.address != address || k.port != port
+	})
+}
+
 type point struct {
 	value float64
 	attrs []attribute.KeyValue

@@ -394,6 +394,39 @@ var _ = Describe("Stats", func() {
 		Expect(points(got["cnpg_otel_config_loads_total"])).To(HaveLen(1))
 	})
 
+	It("drops the series of a source that leaves the configuration", func() {
+		for _, src := range []string{"settings", "gone", "kept"} {
+			stats.ConfigLoad(src, selfmetrics.OutcomeOK, 1)
+		}
+		stats.ConfigLoad("gone", selfmetrics.OutcomeError, 0)
+
+		stats.RetainSources(map[string]bool{"settings": true, "kept": true})
+
+		got := collect()
+		Expect(points(got["cnpg_otel_config_loads_total"])).To(Equal(map[string]float64{
+			"outcome=ok,source=kept": 1, "outcome=ok,source=settings": 1,
+		}))
+		Expect(points(got["cnpg_otel_config_duplicate_queries_total"])).To(Equal(map[string]float64{
+			"source=kept": 1, "source=settings": 1,
+		}))
+	})
+
+	It("drops the exported points of an endpoint that is no longer in use", func() {
+		for _, port := range []int{4317, 4318} {
+			stats.Export(context.Background(), selfmetrics.ExportRecord{
+				Outcome: selfmetrics.OutcomeOK, Points: 2, ComponentType: "otlp_grpc_metric_exporter", ServerAddress: "c", ServerPort: port,
+			})
+		}
+
+		stats.RetainEndpoint("otlp_grpc_metric_exporter", "c", 4318)
+
+		got := points(collect()["otel.sdk.exporter.metric_data_point.exported"])
+		Expect(got).To(HaveLen(1))
+		for key := range got {
+			Expect(key).To(ContainSubstring("server.port=4318"))
+		}
+	})
+
 	It("drops the series of a database that leaves the plan and keeps the interval of a planned query", func() {
 		for _, db := range []string{"app", "gone"} {
 			stats.QueryRun("q", db, selfmetrics.OutcomeOK, time.Second, at)

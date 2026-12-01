@@ -3,9 +3,11 @@ package export
 import (
 	"context"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -44,6 +46,7 @@ func NewLoop(reader *sdkmetric.ManualReader, res *resource.Resource, clk clock.C
 // It then shuts the exporter down.
 func (l *Loop) Run(ctx context.Context) error {
 	defer l.shutdown(ctx)
+	l.stats.RetainEndpoint(l.exp.ComponentType(), l.exp.address, l.exp.port)
 
 	next := l.clk.Now().Add(time.Duration(l.rnd.Int64N(int64(l.interval))))
 	for {
@@ -111,6 +114,7 @@ func (l *Loop) tick(ctx context.Context, at time.Time) {
 		return
 	}
 	rm.Resource = l.res
+	l.dropOtherEndpoints(rm)
 
 	for _, b := range Split(rm, l.maxPoints) {
 		l.send(ctx, b)
@@ -161,6 +165,37 @@ func (l *Loop) failed(kind string, logFn func()) {
 	}
 	l.lastFailure = kind
 	logFn()
+}
+
+// dropOtherEndpoints removes the duration points of earlier exporters, which the SDK histogram keeps.
+func (l *Loop) dropOtherEndpoints(rm *metricdata.ResourceMetrics) {
+	want := map[attribute.Key]attribute.Value{
+		"otel.component.type": attribute.StringValue(l.exp.ComponentType()),
+		"server.address":      attribute.StringValue(l.exp.address),
+		"server.port":         attribute.IntValue(l.exp.port),
+	}
+	other := func(set attribute.Set) bool {
+		for k, v := range want {
+			if got, ok := set.Value(k); !ok || got != v {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range rm.ScopeMetrics {
+		ms := rm.ScopeMetrics[i].Metrics
+		for j := range ms {
+			if h, ok := ms[j].Data.(metricdata.Histogram[float64]); ok && ms[j].Name == selfmetrics.OperationDuration {
+				h.DataPoints = slices.DeleteFunc(h.DataPoints, func(dp metricdata.HistogramDataPoint[float64]) bool {
+					return other(dp.Attributes)
+				})
+				ms[j].Data = h
+			}
+		}
+		rm.ScopeMetrics[i].Metrics = slices.DeleteFunc(ms, func(m metricdata.Metrics) bool {
+			return m.Name == selfmetrics.OperationDuration && pointCount(m.Data) == 0
+		})
+	}
 }
 
 // points counts the data points in rm.

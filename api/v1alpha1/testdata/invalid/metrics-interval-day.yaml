@@ -1,4 +1,4 @@
-# want: type conversion error from 'string' to 'google.protobuf.Duration'
+# want: interval must be a Go duration, such as 30s, 1m30s or 500ms
 apiVersion: telemetry.gabrosys.github.io/v1alpha1
 kind: TelemetryExporter
 metadata:

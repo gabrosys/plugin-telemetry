@@ -1,0 +1,23 @@
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+    timeout: +1.5s
+  metrics:
+    interval: 1m30.s
+    planInterval: .5h
+    defaultInterval: 2000000us
+    groups:
+    - name: micro
+      interval: 1000000µs
+      queries: [pg_database]
+    - name: mu
+      interval: 1000000μs
+      queries: [pg_stat_activity]
+    limits:
+      queryTimeout: 100000000ns
+      lockTimeout: 1h0m0.001s

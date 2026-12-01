@@ -144,8 +144,12 @@ spec:
                     maxLength: 32
                     type: string
                     x-kubernetes-validations:
+                    - message: timeout must be a Go duration, such as 10s, 1m30s or
+                        500ms
+                      rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                     - message: timeout must be at least 1s
-                      rule: duration(self) >= duration('1s')
+                      rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                        || duration(self) >= duration(''1s'')'
                   tls:
                     description: |-
                       TLS sets the TLS options. It needs an https:// endpoint. When empty, the system roots verify the
@@ -237,8 +241,12 @@ spec:
                     maxLength: 32
                     type: string
                     x-kubernetes-validations:
+                    - message: defaultInterval must be a Go duration, such as 30s,
+                        1m30s or 500ms
+                      rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                     - message: defaultInterval must be at least 1s
-                      rule: duration(self) >= duration('1s')
+                      rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                        || duration(self) >= duration(''1s'')'
                   exclude:
                     description: Exclude removes queries, metrics and databases from
                       collection. It is empty by default.
@@ -283,8 +291,12 @@ spec:
                           maxLength: 32
                           type: string
                           x-kubernetes-validations:
+                          - message: interval must be a Go duration, such as 30s,
+                              1m30s or 500ms
+                            rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                           - message: interval must be at least 1s
-                            rule: duration(self) >= duration('1s')
+                            rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                              || duration(self) >= duration(''1s'')'
                         name:
                           description: Name identifies the group. It is unique in
                             the list.
@@ -315,8 +327,12 @@ spec:
                     maxLength: 32
                     type: string
                     x-kubernetes-validations:
+                    - message: interval must be a Go duration, such as 30s, 1m30s
+                        or 500ms
+                      rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                     - message: interval must be at least 1s
-                      rule: duration(self) >= duration('1s')
+                      rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                        || duration(self) >= duration(''1s'')'
                   limits:
                     description: Limits bounds what the queries may cost. A limit
                       left out keeps its default.
@@ -328,10 +344,15 @@ spec:
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
+                        - message: lockTimeout must be a Go duration, such as 1s,
+                            1m30s or 500ms
+                          rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                         - message: lockTimeout must be more than 0s
-                          rule: duration(self) > duration('0s')
+                          rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                            || duration(self) > duration(''0s'')'
                         - message: lockTimeout must be at most 2147483647ms
-                          rule: duration(self) <= duration('2147483647ms')
+                          rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                            || duration(self) <= duration(''2147483647ms'')'
                       maxConnections:
                         description: |-
                           MaxConnections is the most database connections the sidecar has open at once. Each query run and
@@ -389,10 +410,15 @@ spec:
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
+                        - message: queryTimeout must be a Go duration, such as 10s,
+                            1m30s or 500ms
+                          rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                         - message: queryTimeout must be at least 100ms
-                          rule: duration(self) >= duration('100ms')
+                          rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                            || duration(self) >= duration(''100ms'')'
                         - message: queryTimeout must be at most 1073741823ms
-                          rule: duration(self) <= duration('1073741823ms')
+                          rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                            || duration(self) <= duration(''1073741823ms'')'
                     type: object
                   maxPointsPerRequest:
                     description: |-
@@ -411,8 +437,12 @@ spec:
                     maxLength: 32
                     type: string
                     x-kubernetes-validations:
+                    - message: planInterval must be a Go duration, such as 30s, 1m30s
+                        or 500ms
+                      rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
                     - message: planInterval must be at least 1s
-                      rule: duration(self) >= duration('1s')
+                      rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                        || duration(self) >= duration(''1s'')'
                   querySets:
                     description: |-
                       QuerySets lists the MetricQuerySet names in this namespace to load, after the Cluster's monitoring
@@ -465,8 +495,10 @@ spec:
                 || (has(self.exporter) && has(self.exporter.endpoint))
             - message: exporter.timeout times 2 must not exceed metrics.interval,
                 which is 30s when not set
-              rule: '!has(self.exporter) || !has(self.exporter.timeout) || duration(self.exporter.timeout).getMilliseconds()
-                * 2 <= (has(self.metrics) && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds()
+              rule: '!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                || (has(self.metrics) && has(self.metrics.interval) && !self.metrics.interval.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$''))
+                || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics)
+                && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds()
                 : 30000)'
         required:
         - spec

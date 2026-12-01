@@ -72,8 +72,7 @@ type Column struct {
 	Metric      string // Namespace + "_" + (the mapping's name, else the column), "_milliseconds" appended for DURATION; empty unless RoleValue
 	Kind        Kind
 	Description string
-	Mapping     map[string]float64  // MAPPEDMETRIC
-	Versions    *semver.Constraints // nil: every version
+	Mapping     map[string]float64 // MAPPEDMETRIC
 }
 
 // Definition is a query ready to plan: the columns its result must have and the names of its metrics.
@@ -148,7 +147,7 @@ func Define(key string, q UserQuery, opts Options) Definition {
 		}
 	}
 
-	sources := def.addColumns(key, q, opts.Sensitive)
+	def.addColumns(key, q, opts.Sensitive)
 	def.Labels = def.labelColumns(q)
 
 	for _, column := range def.Columns {
@@ -174,30 +173,23 @@ func Define(key string, q UserQuery, opts Options) Definition {
 		}
 	}
 
-	def.Fingerprint = def.fingerprint(sources)
+	def.Fingerprint = def.fingerprint()
 
 	return def
 }
 
-// addColumns fills Columns as CNPG's ToMetricMap does (mappings.go:80-232 at v1.30.2) and returns
-// the pg_version text each column was built with.
-func (d *Definition) addColumns(key string, q UserQuery, sensitive bool) map[string]string {
-	sources := make(map[string]string)
-
+// addColumns fills Columns as CNPG's ToMetricMap does (mappings.go:80-232 at v1.30.2).
+func (d *Definition) addColumns(key string, q UserQuery, sensitive bool) {
 	for _, item := range q.Metrics {
 		for _, columnName := range slices.Sorted(maps.Keys(item)) {
 			cm := item[columnName]
 
-			var versions *semver.Constraints
-			var source string
+			// CNPG parses pg_version and never uses it (parser.go:59-60 at v1.30.2).
 			if cm.PGVersion != "" {
-				constraint, err := semver.NewConstraint(cm.PGVersion)
-				if err != nil {
+				if _, err := semver.NewConstraint(cm.PGVersion); err != nil {
 					d.Warnings = append(d.Warnings, message(sensitive,
 						fmt.Sprintf("query %q column %q: ignoring invalid pg_version", key, columnName),
 						fmt.Sprintf("column %q: ignoring invalid pg_version %q: %v", columnName, cm.PGVersion, err)))
-				} else {
-					versions, source = constraint, cm.PGVersion
 				}
 			}
 
@@ -206,31 +198,31 @@ func (d *Definition) addColumns(key string, q UserQuery, sensitive bool) map[str
 				metricName = d.Namespace + "_" + cm.Name
 			}
 
-			base := Column{Name: columnName, Usage: cm.Usage, Versions: versions}
+			base := Column{Name: columnName, Usage: cm.Usage}
 			switch cm.Usage {
 			case UsageDiscard:
 				base.Role = RoleDiscard
-				d.setColumn(base, source, sources)
+				d.setColumn(base)
 			case UsageLabel:
 				base.Role = RoleLabel
-				d.setColumn(base, source, sources)
+				d.setColumn(base)
 			case UsageCounter:
-				d.setValue(base, source, sources, metricName, cm.Description, KindCounter)
+				d.setValue(base, metricName, cm.Description, KindCounter)
 			case UsageGauge:
-				d.setValue(base, source, sources, metricName, cm.Description, KindGauge)
+				d.setValue(base, metricName, cm.Description, KindGauge)
 			case UsageHistogram:
-				d.setValue(base, source, sources, metricName, cm.Description, KindHistogram)
+				d.setValue(base, metricName, cm.Description, KindHistogram)
 				for _, suffix := range []string{"_bucket", "_sum", "_count"} {
 					part := base
 					part.Name = columnName + suffix
 					part.Role = RoleHistogramPart
-					d.setColumn(part, source, sources)
+					d.setColumn(part)
 				}
 			case UsageMappedMetric:
 				base.Mapping = d.mapping(columnName, cm)
-				d.setValue(base, source, sources, metricName, cm.Description, KindGauge)
+				d.setValue(base, metricName, cm.Description, KindGauge)
 			case UsageDuration:
-				d.setValue(base, source, sources, metricName+"_milliseconds", cm.Description, KindGauge)
+				d.setValue(base, metricName+"_milliseconds", cm.Description, KindGauge)
 			default:
 				d.Warnings = append(d.Warnings, message(sensitive,
 					fmt.Sprintf("query %q column %q: unknown usage, the column is not mapped", key, columnName),
@@ -238,21 +230,18 @@ func (d *Definition) addColumns(key string, q UserQuery, sensitive bool) map[str
 			}
 		}
 	}
-
-	return sources
 }
 
-func (d *Definition) setColumn(c Column, source string, sources map[string]string) {
+func (d *Definition) setColumn(c Column) {
 	d.Columns[c.Name] = c
-	sources[c.Name] = source
 }
 
-func (d *Definition) setValue(c Column, source string, sources map[string]string, metric, description string, kind Kind) {
+func (d *Definition) setValue(c Column, metric, description string, kind Kind) {
 	c.Role = RoleValue
 	c.Metric = metric
 	c.Description = description
 	c.Kind = kind
-	d.setColumn(c, source, sources)
+	d.setColumn(c)
 }
 
 // mapping picks metric_mapping when the key is present, else a well-formed metrics_mapping.
@@ -326,7 +315,6 @@ type canonicalColumn struct {
 	Kind        string
 	Description string
 	Mapping     map[string]string
-	Versions    string
 }
 
 type canonicalDefinition struct {
@@ -338,8 +326,8 @@ type canonicalDefinition struct {
 }
 
 // fingerprint hashes what shapes samples: namespace, SQL, predicate, primary-only and the columns. Written from plain values
-// (version constraints by source text, sorted columns, mapping values as text) so it is stable across runs.
-func (d *Definition) fingerprint(versionSources map[string]string) string {
+// (sorted columns, mapping values as text) so it is stable across runs.
+func (d *Definition) fingerprint() string {
 	canonical := canonicalDefinition{
 		Namespace:   d.Namespace,
 		SQL:         d.SQL,
@@ -361,7 +349,6 @@ func (d *Definition) fingerprint(versionSources map[string]string) string {
 			Kind:        column.Kind.String(),
 			Description: column.Description,
 			Mapping:     mapping,
-			Versions:    versionSources[name],
 		})
 	}
 

@@ -179,21 +179,13 @@ var _ = Describe("RowSamples", func() {
 		Expect(dropped).To(BeEmpty())
 	})
 
-	It("emits nothing for a column outside its pg_version range, and still counts it in CheckColumns", func() {
-		def := rowDef("    - old: {usage: GAUGE, pg_version: \"<17.0.0\"}\n    - new: {usage: GAUGE, pg_version: \">=17.0.0\"}\n")
-		columns := []string{"old", "new"}
-		Expect(def.CheckColumns(columns)).To(Succeed())
-
-		samples, _ := def.RowSamples(columns, []any{1.0, 2.0}, semver.MustParse("16.4.0"), 0)
+	It("ignores pg_version, as CNPG's collector does", func() {
+		def := rowDef("    - old: {usage: GAUGE, pg_version: \"<17.0.0\"}\n")
+		samples, dropped := def.RowSamples([]string{"old"}, []any{1.0}, semver.MustParse("18.1.0"), 0)
+		Expect(dropped).To(BeEmpty())
 		Expect(samples).To(HaveLen(1))
 		Expect(samples[0].Metric).To(Equal("cnpg_stats_old"))
-
-		samples, _ = def.RowSamples(columns, []any{1.0, 2.0}, semver.MustParse("17.0.0"), 0)
-		Expect(samples).To(HaveLen(1))
-		Expect(samples[0].Metric).To(Equal("cnpg_stats_new"))
-
-		samples, _ = def.RowSamples(columns, []any{1.0, 2.0}, nil, 0)
-		Expect(samples).To(HaveLen(2))
+		Expect(samples[0].Value).To(Equal(1.0))
 	})
 
 	It("reports ErrColumnMismatch when the result has a different number of columns", func() {

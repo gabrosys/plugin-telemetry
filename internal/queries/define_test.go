@@ -232,8 +232,8 @@ stats:
     - w: {usage: GAUGE, pg_version: ">=15 <17"}
 `, opts)
 		Expect(def.Disabled).To(BeEmpty())
-		Expect(def.Columns["v"].Versions).To(BeNil())
-		Expect(def.Columns["w"].Versions).ToNot(BeNil())
+		Expect(def.Columns).To(HaveKey("v"))
+		Expect(def.Columns).To(HaveKey("w"))
 		Expect(def.Warnings).To(ConsistOf(ContainSubstring("pg_version")))
 	})
 
@@ -428,7 +428,6 @@ q:
 			Entry("mapping", "up: 1", "up: 2"),
 			Entry("query name", "  primary: false\n", "  primary: false\n  name: other\n"),
 			Entry("description", `description: "d"`, `description: "e"`),
-			Entry("pg_version", `">=15"`, `">=16"`),
 			Entry("primary", "primary: false", "primary: true"),
 			Entry("usage", "usage: GAUGE", "usage: COUNTER"),
 			Entry("column name", "    - v:\n        usage: GAUGE\n", "    - v:\n        name: w\n        usage: GAUGE\n"),
@@ -443,6 +442,7 @@ q:
 			Entry("an unknown key", "q:\n", "q:\n  future: 1\n"),
 			Entry("mapping key order", "{up: 1, down: 0}", "{down: 0, up: 1}"),
 			Entry("the mapping key spelling", "metric_mapping:", "metrics_mapping:"),
+			Entry("pg_version", `">=15"`, `">=16"`),
 			Entry("cache_seconds", "  primary: false\n", "  primary: false\n  cache_seconds: 60\n"),
 			Entry("target_databases", "  primary: false\n", "  primary: false\n  target_databases: [a, b]\n"),
 			Entry("runonserver", "  primary: false\n", "  primary: false\n  runonserver: '>=17.0.0'\n"),

@@ -21,7 +21,7 @@ Cluster namespace
       OTLP push -> collector
 ```
 
-One Go binary and one image, on a distroless static base, with two subcommands, `operator` and `instance`.
+One Go binary and one image, on a distroless static base, with two subcommands, `operator` and `instance`. Both roles log JSON through cnpg-machinery's `log` package, with its standard flags, as CNPG does (`internal/cli/root.go:12-23`).
 
 ## How a Cluster opts in
 
@@ -82,7 +82,7 @@ spec:
 How the settings are split:
 
 - The `TelemetryExporter` holds only runtime settings, which the sidecar reads and reloads live.
-- One `TelemetryExporter` holds what every signal shares (the OTLP connection, `envFrom`, resource attributes) and one section per signal, `spec.metrics` today. Query definitions get a kind per signal that has them: `MetricQuerySet` for metrics. A logs or traces section, or a kind of its own, comes only with a design for that signal. The field names follow the engine's settings file, `exporter.endpoint` is a base URL, and there is no log level, so the sidecar logs at `info`. Cost: a wrong layout means a new API version.
+- One `TelemetryExporter` holds what every signal shares (the OTLP connection, `envFrom`, resource attributes) and one section per signal, `spec.metrics` today. Query definitions get a kind per signal that has them: `MetricQuerySet` for metrics. A logs or traces section, or a kind of its own, comes only with a design for that signal. The field names follow the engine's settings file, which takes `endpoint`, `compression`, `timeout`, the TLS files and `interval` from the OTLP metric exporter and periodic reader of the OTel declarative configuration (opentelemetry-configuration v1.2.0, `internal/settings/settings.go:80-84`). `exporter.endpoint` is a base URL, and there is no log level, so the sidecar logs at `info`. Cost: a wrong layout means a new API version.
 - What shapes the Pod is in the Cluster's plugin parameters, so it changes only through a deliberate Cluster edit, which CNPG rolls out like any other spec change. That covers the resources, and also the connection mode and the password Secret, because the mode sets the sidecar's `runAsUser`.
 
 `MetricQuerySet.spec.queries` holds query definitions in the CNPG format: the same field names, types and meanings as the ConfigMap YAML, both mapping spellings included, as a structured schema so Kubernetes validates them when they are applied. The sidecar reads `spec.queries` from the unstructured object, so an empty `metric_mapping` keeps CNPG's meaning. Cost: the CRDs are generated with `crd:allowDangerousTypes=true` for the float mappings.

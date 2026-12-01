@@ -20,7 +20,7 @@ The YAML parser is also fuzzed.
 testcontainers-go with `ghcr.io/cloudnative-pg/postgresql:18.7` in a generic container, since the image has no entrypoint; build tag `integration`, run by `make test-integration` and the CI `test` job:
 
 - the default queries under a `pg_monitor`-only role;
-- timeouts and read-only behaviour;
+- statement and lock timeouts, the row and series caps, and read-only sessions;
 - type conversions;
 - the `pg_ls_*` permissions and the built-in queries against PostgreSQL 18;
 - the connection pool: a release closes the connection and returns once its backend has exited, also for a connection released mid-statement, and the pool stays within a role connection limit equal to `maxConnections` (`internal/pg/pool_integration_test.go:185-256`).
@@ -33,7 +33,7 @@ Five suites (`Makefile:36`):
 
 - `engine`: PostgreSQL 18.7, an OpenTelemetry Collector with a file exporter, and the engine binary, in Docker, with no kind. It checks the cadence, a query file edit and the recovery of `up`.
 - `admission`: every rule of the three policies, both outcomes, as the plugin's account, plus the tripwire on `spec.serviceAccountName`.
-- `plugin`: injection with no rollout on repeated reconciles, both connection modes, the sidecar's access (it can't log in as `postgres` in either mode, its token can't read the Cluster's Secrets, and the dedicated role is refused from another Pod), a ConfigMap edit that reloads with no Pod restart, the Role that follows a list change, the Cluster status, and resource attributes. The status-churn spec (status updates keep every series) takes its reconcile baseline after two equal readings at least two export intervals apart, and on any failure reports the per-Pod counters, the Cluster-owned objects that changed and the Clusters in every namespace. Cost: up to two minutes more, and a reconcile between the baseline's newest point and the first edit still shows as a difference.
+- `plugin`: every valid CRD fixture accepted and every invalid one rejected with its message (`test/e2e/plugin/crd_test.go`), the identity objects created with the Cluster and deleted with it, a missing or invalid exporter that leaves the sidecar idle or on its last configuration with no rollout, injection with no rollout on repeated reconciles, both connection modes, the sidecar's access (it can't log in as `postgres` in either mode, its token can't read the Cluster's Secrets, and the dedicated role is refused from another Pod), a ConfigMap edit exported within 60 s with no Pod restart and no rollout, the Role that follows a list change, the Cluster status, and resource attributes. The status-churn spec (status updates keep every series) takes its reconcile baseline after two equal readings at least two export intervals apart, and on any failure reports the per-Pod counters, the Cluster-owned objects that changed and the Clusters in every namespace. Cost: up to two minutes more, and a reconcile between the baseline's newest point and the first edit still shows as a difference.
 - `collector-metrics`: the built-ins against CNPG's endpoint under the bracket rule of [engine.md](engine.md#built-in-cnpg_collector_-metrics), in each state listed there.
 - `resilience`:
   - the primary's sidecar killed under pgbench: at most 5 s out of `-rw`, measured on the `-rw` EndpointSlice. Cost: the endpoint's propagation to clients isn't measured;
@@ -57,6 +57,8 @@ GitHub Actions, with every action pinned by SHA:
 - test: unit and integration;
 - lint: golangci-lint v2 and `govulncheck`;
 - the generate check: `make generate` leaves no diff.
+
+Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret.
 
 Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five on CNPG v1.30.1 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
 

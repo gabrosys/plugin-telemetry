@@ -79,6 +79,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
   - The `resilience` suite requires a Pod delete to finish within 60 s (`test/e2e/resilience/shutdown_test.go`).
   - A failed connect backs off for 1s, 2s, 4s and so on, up to one planning cycle, per database. A run refused by that backoff keeps the outcome of the connect error behind it, so `denied` stays `denied`.
 - `maxDatabases` caps how many databases one query expands to (default 50), and `exclude.databases` removes databases by name or glob.
+- Groups set only an interval. They have no database list, because a query's `target_databases` already picks its databases.
 - Session and transaction settings are those in [architecture.md](architecture.md#postgresql). Each run's context deadline is the query timeout plus 2s and starts when the run holds its pool slot, so PostgreSQL's `statement_timeout` fires first and the connection survives.
 - Each query has a row cap and a series cap. A run that exceeds either is discarded and counted, and the self-metric records how many series it would have produced.
 - `maxSeriesTotal` caps the whole snapshot. When a run would exceed it, that run is discarded and counted the same way.

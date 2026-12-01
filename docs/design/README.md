@@ -1,6 +1,6 @@
 # Design
 
-This is the design of plugin-telemetry, a CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. It covers metrics only, and the code matches it.
+This is the design of plugin-telemetry, a CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. It covers metrics only.
 
 Files:
 
@@ -34,8 +34,8 @@ It is a proof of concept held to production standards: tests first, security fir
 ## Targets
 
 - CNPG v1.30.x and `main`. The test suites run on v1.30.1 and on `main`.
-- The latest Kubernetes release. The kind environment and the e2e matrix run Kubernetes 1.37.0 (`Makefile:24`). Kubernetes 1.34 is the floor; a lane on a 1.34 node runs on demand ([plugin.md](plugin.md#kubernetes-versions)).
-- PostgreSQL 18 and 19. The test suites run PostgreSQL 18.7 (`Makefile:34`). PostgreSQL 19 is a target that the test suites do not cover yet.
+- PostgreSQL 18, tested on both CNPG versions with the pinned 18.7 image (`Makefile:34`). PostgreSQL 19 is the next target. CNPG 1.31 supports it, and so does `main` since v1.31.0-rc1, while CNPG 1.30.x supports 15 to 18 (CNPG v1.31.0-rc1 `docs/src/supported_releases.md:92-94`). The test suites don't cover it yet.
+- Kubernetes 1.37.0 in the kind environment and the e2e matrix (`Makefile:24`). Kubernetes 1.34 is the floor; a lane on a 1.34 node runs the `admission` suite and the `peer` container of the `plugin` suite on demand ([plugin.md](plugin.md#kubernetes-versions)).
 - OpenShift through the `password` connection mode, untested.
 
 ## Goals
@@ -56,7 +56,7 @@ It is a proof of concept held to production standards: tests first, security fir
 - Tracking executed queries. Metrics are per instance and per database. There is no label policy beyond the cardinality caps, so no deny-list stops query text from becoming a label.
 - Replacing or disabling CNPG's own exporter. Both can run side by side.
 - Testing on OpenShift. It is supported through the `password` connection mode, but CI and e2e run on kind only.
-- Alert rules. The runbook explains how to spot a quiet sidecar from the export heartbeat, in words, because alerting belongs to the user's backend. Cost: a reader translates that check into a query for their own backend.
+- Alert rules. The runbook explains how to spot a quiet sidecar from the export heartbeat, in words, because alerting belongs to the user's backend. Cost: a reader translates that check into a query for their own backend. For readers without a collector, the runbook ships a minimal one, `docs/examples/collector.yaml`: an OTLP receiver, `memory_limiter` and a `debug` exporter.
 
 ## Anti-goals
 

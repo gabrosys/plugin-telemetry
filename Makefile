@@ -32,7 +32,7 @@ CMCTL := $(BIN)/cmctl-$(CMCTL_VERSION)
 
 KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
 CNPG_VERSION ?= v1.30.2
-POSTGRES_IMAGE ?= ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453
+POSTGRES_IMAGE ?= ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
 POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:1af62b4632729943943c9cbb1735ad9616b590c34e31c7cbf40a93078f2c2abd
 COLLECTOR_IMAGE ?= otel/opentelemetry-collector:0.165.0@sha256:34b24b740c3c88d3467740e8642a397c13898ef76d7295c5425164c482ed1b73
 E2E_SUITES := admission engine plugin collector-metrics resilience

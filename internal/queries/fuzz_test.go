@@ -11,7 +11,7 @@ import (
 
 func FuzzParse(f *testing.F) {
 	for _, name := range []string{
-		"default-monitoring-v1.30.1.yaml",
+		"default-monitoring-v1.30.2.yaml",
 		"default-monitoring-main.yaml",
 		"cnpg-pg-exporter.yaml",
 	} {

@@ -32,7 +32,7 @@ var _ = Describe("Define", func() {
 			golden := "defaults-" + ref + ".golden.json"
 			Expect(string(got)).To(Equal(string(fixture.Golden(GinkgoTB(), "testdata", golden, got))))
 		},
-		Entry("v1.30.1", "v1.30.1"),
+		Entry("v1.30.2", "v1.30.2"),
 		Entry("main", "main"),
 	)
 

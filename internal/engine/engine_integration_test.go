@@ -53,7 +53,7 @@ const (
 	slack = time.Second
 )
 
-// defaultKeys are CNPG v1.30.1's default queries planned on a PostgreSQL 18 primary, plus the builtin one.
+// defaultKeys are CNPG v1.30.2's default queries planned on a PostgreSQL 18 primary, plus the builtin one.
 var defaultKeys = []string{
 	"backends", "backends_waiting", "collector", "pg_database", "pg_extensions", "pg_postmaster",
 	"pg_replication", "pg_replication_slots", "pg_settings", "pg_stat_archiver", "pg_stat_bgwriter_17",
@@ -73,13 +73,13 @@ func writeFile(path, content string) {
 	Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
 }
 
-// defaultQueries returns data.queries of CNPG v1.30.1's default-monitoring ConfigMap.
+// defaultQueries returns data.queries of CNPG v1.30.2's default-monitoring ConfigMap.
 func defaultQueries() string {
 	GinkgoHelper()
 	var cm struct {
 		Data map[string]string `yaml:"data"`
 	}
-	Expect(yaml.Unmarshal(testfixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.1.yaml"), &cm)).To(Succeed())
+	Expect(yaml.Unmarshal(testfixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.2.yaml"), &cm)).To(Succeed())
 	Expect(cm.Data).To(HaveKey("queries"))
 	return cm.Data["queries"]
 }

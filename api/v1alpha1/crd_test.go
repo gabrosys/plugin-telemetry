@@ -234,7 +234,7 @@ var _ = Describe("the generated CRDs", func() {
 
 			Expect(definitions([]byte(cnpgYAML))).To(Equal(definitions(roundTripped)))
 		},
-		Entry("v1.30.1", "v1.30.1"),
+		Entry("v1.30.2", "v1.30.2"),
 		Entry("main", "main"),
 	)
 

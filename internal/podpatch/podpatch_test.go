@@ -59,7 +59,7 @@ func sidecarOf(pod *corev1.Pod) corev1.Container {
 }
 
 var _ = Describe("Apply", func() {
-	for _, input := range []string{"pod-v1.30.1", "pod-main"} {
+	for _, input := range []string{"pod-v1.30.2", "pod-main"} {
 		Context("on "+input, func() {
 			var original, pod *corev1.Pod
 

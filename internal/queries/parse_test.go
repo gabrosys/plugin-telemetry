@@ -127,7 +127,7 @@ q:
 			Expect(got).To(Equal(v3))
 			Expect(got).ToNot(BeEmpty())
 		},
-		Entry("default queries at v1.30.1", "default-monitoring-v1.30.1.yaml", true),
+		Entry("default queries at v1.30.2", "default-monitoring-v1.30.2.yaml", true),
 		Entry("default queries at main", "default-monitoring-main.yaml", true),
 		Entry("the postgres_exporter example", "cnpg-pg-exporter.yaml", false),
 	)

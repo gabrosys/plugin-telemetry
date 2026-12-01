@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// testdata/default-monitoring-*.yaml are CNPG config/manager/default-monitoring.yaml at v1.30.1 and at main bc0889a.
+// testdata/default-monitoring-*.yaml are CNPG config/manager/default-monitoring.yaml at v1.30.2 and at main bc0889a.
 
 func TestQueries(t *testing.T) {
 	RegisterFailHandler(Fail)

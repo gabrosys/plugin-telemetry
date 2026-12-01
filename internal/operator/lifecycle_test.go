@@ -137,7 +137,7 @@ var _ = Describe("Lifecycle", func() {
 		))
 	})
 
-	for _, fixture := range []string{"pod-v1.30.1", "pod-main"} {
+	for _, fixture := range []string{"pod-v1.30.2", "pod-main"} {
 		Context("with the "+fixture+" Pod", func() {
 			var pod []byte
 

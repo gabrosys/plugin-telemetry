@@ -132,7 +132,7 @@ var _ = Describe("Executor", func() {
 		var cm struct {
 			Data map[string]string `yaml:"data"`
 		}
-		Expect(yaml.Unmarshal(fixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.1.yaml"), &cm)).To(Succeed())
+		Expect(yaml.Unmarshal(fixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.2.yaml"), &cm)).To(Succeed())
 		parsed, err := queries.Parse([]byte(cm.Data["queries"]))
 		Expect(err).NotTo(HaveOccurred())
 		for k, q := range queries.Builtin() {

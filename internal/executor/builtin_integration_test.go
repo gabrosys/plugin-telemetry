@@ -280,7 +280,7 @@ var _ = Describe("SQL built-ins", func() {
 				}
 				values, err := pg.Values(conn.TypeMap(), fields, rows.RawValues())
 				Expect(err).NotTo(HaveOccurred())
-				got, dropped := job.Def.RowSamples(columns, values, serverVersion, 0)
+				got, dropped := job.Def.RowSamples(columns, values, 0)
 				Expect(dropped).To(BeEmpty())
 				samples = append(samples, got...)
 			}

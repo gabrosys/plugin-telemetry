@@ -76,8 +76,7 @@ func newPoolOf(l settings.Limits, maxConns int) *pg.Pool {
 }
 
 func newExecutor(pool *pg.Pool, l settings.Limits) *executor.Executor {
-	return executor.New(pool, l, func() *semver.Version { return serverVersion },
-		clocktesting.NewFakePassiveClock(time.Now()))
+	return executor.New(pool, l, clocktesting.NewFakePassiveClock(time.Now()))
 }
 
 // jobFor returns a job of a query with a label column "datname" and a gauge column "value".
@@ -162,8 +161,7 @@ var _ = Describe("Executor", func() {
 		def.QueryTimeout = 10 * time.Second
 		def.LockTimeout = 5 * time.Second
 		p := newPool(def)
-		e := executor.New(p, def, func() *semver.Version { return &facts.Version },
-			clocktesting.NewFakePassiveClock(time.Now()))
+		e := executor.New(p, def, clocktesting.NewFakePassiveClock(time.Now()))
 		samples := 0
 		for _, job := range plan.Jobs {
 			res := e.Run(ctx, job)

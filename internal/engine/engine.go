@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel/attribute"
@@ -129,13 +128,12 @@ type engine struct {
 	plan   *replanner
 	errs   errorLog
 
-	up      atomic.Int64                   // 1 or 0 after the last facts round, -1 before the first
-	cluster atomic.Pointer[string]         // the cluster label of upMetric; nil before a valid configuration
-	server  atomic.Pointer[semver.Version] // from the last successful facts round
-	facts   atomic.Pointer[builtin.Facts]  // from the newest facts round; nil after a failed one
-	files   atomic.Pointer[[]string]       // what the watch covers besides the settings
-	changed chan struct{}                  // the watch saw a change
-	early   chan struct{}                  // a run lost its connection
+	up      atomic.Int64                  // 1 or 0 after the last facts round, -1 before the first
+	cluster atomic.Pointer[string]        // the cluster label of upMetric; nil before a valid configuration
+	facts   atomic.Pointer[builtin.Facts] // from the newest facts round; nil after a failed one
+	files   atomic.Pointer[[]string]      // what the watch covers besides the settings
+	changed chan struct{}                 // the watch saw a change
+	early   chan struct{}                 // a run lost its connection
 
 	mu      sync.Mutex // guards runner and refused, which only the control goroutine writes
 	runner  *runner
@@ -443,7 +441,7 @@ func (e *engine) swapPool(ctx context.Context, s settings.Settings) {
 		spec:   newPoolSpec(s),
 		limits: s.Limits,
 		pool:   pool,
-		exec:   executor.New(pool, s.Limits, e.serverVersion, e.clk),
+		exec:   executor.New(pool, s.Limits, e.clk),
 	}
 	if old := e.setRunner(next); old != nil {
 		old.pool.Close()
@@ -484,7 +482,6 @@ func (e *engine) teardown() {
 	e.stopLoop()
 	e.cluster.Store(nil)
 	e.up.Store(-1)
-	e.server.Store(nil)
 	e.facts.Store(nil)
 	e.factsFailures = 0
 	e.factsFailing = false
@@ -507,8 +504,6 @@ func PostgresConfig(s settings.Settings) pg.Config {
 		ConnectTimeout: pg.DefaultConnectTimeout,
 	}
 }
-
-func (e *engine) serverVersion() *semver.Version { return e.server.Load() }
 
 // startLoop replaces the export loop with one that exports through exp; the old loop shuts its exporter down.
 func (e *engine) startLoop(ctx context.Context, res *resource.Resource, exp *export.Exporter, s settings.Exporter) {
@@ -735,8 +730,6 @@ func (e *engine) gatherRound(ctx context.Context, timed bool) {
 	e.setUp(true)
 	e.stats.SetChecks(facts.Checks)
 	e.logChecks(logger, facts.ChecksErr)
-	v := facts.Version
-	e.server.Store(&v)
 	e.plan.setFacts(ctx, facts)
 	failed = false
 }

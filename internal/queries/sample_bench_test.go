@@ -94,7 +94,7 @@ func BenchmarkRowSamples(b *testing.B) {
 
 			var samples int
 			for b.Loop() {
-				got, _ := c.def.RowSamples(c.columns, c.values, nil, 0)
+				got, _ := c.def.RowSamples(c.columns, c.values, 0)
 				samples = len(got)
 			}
 			b.ReportMetric(float64(samples), "samples/op")

@@ -8,8 +8,6 @@ import (
 	"slices"
 	"sort"
 	"unicode/utf8"
-
-	"github.com/Masterminds/semver/v3"
 )
 
 // DefaultMaxLabelValueLength is the label limit RowSamples applies when it is given none.
@@ -63,7 +61,7 @@ func (d *Definition) CheckColumns(columns []string) error {
 // a value failure drops only that sample. A maxLabelValueLength of zero or less means
 // DefaultMaxLabelValueLength.
 func (d *Definition) RowSamples(
-	columns []string, values []any, _ *semver.Version, maxLabelValueLength int,
+	columns []string, values []any, maxLabelValueLength int,
 ) (samples []Sample, dropped map[DropReason]int) {
 	dropped = make(map[DropReason]int)
 

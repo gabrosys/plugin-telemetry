@@ -9,7 +9,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -54,15 +53,14 @@ type Result struct {
 type Executor struct {
 	pool   *pg.Pool
 	limits settings.Limits
-	server func() *semver.Version
 	clk    clock.PassiveClock
 	// cancel asks the server to stop the statement running on conn.
 	cancel func(context.Context, *pgx.Conn) error
 }
 
-// New returns an Executor; server returns the version of the connected server, nil when unknown.
-func New(pool *pg.Pool, limits settings.Limits, server func() *semver.Version, clk clock.PassiveClock) *Executor {
-	return &Executor{pool: pool, limits: limits, server: server, clk: clk, cancel: cancelStatement}
+// New returns an Executor.
+func New(pool *pg.Pool, limits settings.Limits, clk clock.PassiveClock) *Executor {
+	return &Executor{pool: pool, limits: limits, clk: clk, cancel: cancelStatement}
 }
 
 // Classify maps an error to an outcome: SQLSTATE 57014 or 55P03, or a context deadline, is timeout;
@@ -264,7 +262,6 @@ func (e *Executor) collect(ctx context.Context, tx pgx.Tx, job planner.Job, res 
 		fields    []pgconn.FieldDescription
 		columns   []string
 		typeMap   = tx.Conn().TypeMap()
-		server    = e.server()
 		seen      = map[string]struct{}{}
 		series    int
 		rowCount  int
@@ -303,7 +300,7 @@ func (e *Executor) collect(ctx context.Context, tx pgx.Tx, job planner.Job, res 
 		if err != nil {
 			return false, fmt.Errorf("read row %d: %w", rowCount, err)
 		}
-		samples, dropped := job.Def.RowSamples(columns, values, server, e.limits.MaxLabelValueLength)
+		samples, dropped := job.Def.RowSamples(columns, values, e.limits.MaxLabelValueLength)
 		for reason, n := range dropped {
 			res.Dropped[reason] += n
 		}

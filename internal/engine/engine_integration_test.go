@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,17 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 		Expect(server.Terminate(ctx)).To(Succeed())
 	})
 }, NodeTimeout(5*time.Minute))
+
+// serverVersion returns the first field of the server's server_version, such as 18.7.
+func serverVersion(ctx context.Context) string {
+	GinkgoHelper()
+	conn, err := server.PlainConn(ctx, "postgres")
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(conn.Close)
+	var version string
+	Expect(conn.QueryRow(ctx, "SHOW server_version").Scan(&version)).To(Succeed())
+	return strings.Fields(version)[0]
+}
 
 const (
 	queryInterval  = time.Second
@@ -210,7 +222,10 @@ var _ = Describe("Run", Ordered, func() {
 		}).WithTimeout(30 * time.Second).WithPolling(250 * time.Millisecond).Should(Succeed())
 	})
 
-	It("exports every built-in a file configuration has, which has no Cluster", func() {
+	It("exports every built-in a file configuration has, which has no Cluster", func(ctx SpecContext) {
+		full := serverVersion(ctx)
+		value, err := strconv.ParseFloat(full, 64)
+		Expect(err).NotTo(HaveOccurred())
 		Eventually(func(g Gomega) {
 			reqs := f.srv.Requests()
 			g.Expect(reqs).NotTo(BeEmpty())
@@ -226,8 +241,8 @@ var _ = Describe("Run", Ordered, func() {
 			g.Expect(attrValues(requestPoints(req, "cnpg_collector_sync_replicas"), "value")).To(ConsistOf("observed"))
 			version := requestPoints(req, "cnpg_collector_postgres_version")
 			g.Expect(version).To(HaveLen(1))
-			g.Expect(version[0].attrs).To(Equal(map[string]string{"full": "18.7", "cluster": "it"}))
-			g.Expect(version[0].value).To(Equal(18.7))
+			g.Expect(version[0].attrs).To(Equal(map[string]string{"full": full, "cluster": "it"}))
+			g.Expect(version[0].value).To(Equal(value))
 			g.Expect(requestPoints(req, "cnpg_collector_collections_total")).To(HaveLen(1))
 			g.Expect(requestPoints(req, "cnpg_collector_fencing_on")).To(BeEmpty())
 		}).WithTimeout(30 * time.Second).WithPolling(250 * time.Millisecond).Should(Succeed())

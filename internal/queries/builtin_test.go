@@ -141,6 +141,7 @@ var _ = Describe("Builtin", func() {
 
 		for version, want := range map[string][2]bool{
 			"13.0.9": {false, false}, "14.0.0": {true, true}, "17.0.5": {true, true}, "18.0.7": {true, false},
+			"19.0.0": {true, false},
 		} {
 			v := semver.MustParse(version)
 			Expect(defs[queries.KeyStatWAL].RunOnServer.Check(v)).To(Equal(want[0]), version)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -35,6 +36,17 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	})
 }, NodeTimeout(5*time.Minute))
 
+// serverVersion returns the first field of the server's server_version, such as 18.7.
+func serverVersion(ctx context.Context) string {
+	GinkgoHelper()
+	conn, err := server.PlainConn(ctx, "postgres")
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(conn.Close)
+	var version string
+	Expect(conn.QueryRow(ctx, "SHOW server_version").Scan(&version)).To(Succeed())
+	return strings.Fields(version)[0]
+}
+
 var _ = Describe("GatherFacts", func() {
 	It("reads the version, the recovery state and the connectable databases", func(ctx SpecContext) {
 		pool := pg.NewPool(server.MonitorConfig(GinkgoT().TempDir()), 1,
@@ -46,7 +58,9 @@ var _ = Describe("GatherFacts", func() {
 
 		f, err := planner.GatherFacts(ctx, conn, pool.Guard())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(f.Version.String()).To(Equal("18.0.7"))
+		major, minor, ok := strings.Cut(serverVersion(ctx), ".")
+		Expect(ok).To(BeTrue())
+		Expect(f.Version.String()).To(Equal(major + ".0." + minor))
 		Expect(f.InRecovery).To(BeFalse())
 		Expect(f.Databases).To(Equal([]string{"app", "postgres"}))
 		Expect(f.WALSegmentSize).To(Equal(16777216.0))
@@ -206,7 +220,7 @@ var _ = Describe("GatherFacts", func() {
 	It("skips connectable databases whose names are not valid UTF-8", func(ctx SpecContext) {
 		const (
 			plain   = "'bad' || chr(255) || 'name'"
-			control = "'bad' || chr(10) || '\"name' || chr(255)"
+			control = "'bad' || chr(9) || '\"name' || chr(255)"
 		)
 		Expect(server.Exec(ctx, "CREATE DATABASE sqlascii TEMPLATE template0 ENCODING 'SQL_ASCII' LOCALE_PROVIDER libc LOCALE 'C'")).To(Succeed())
 		Expect(server.Exec(ctx, "CREATE DATABASE badname")).To(Succeed())
@@ -231,6 +245,6 @@ var _ = Describe("GatherFacts", func() {
 
 		f := gather(ctx)
 		Expect(f.Databases).To(Equal([]string{"app", "postgres", "sqlascii"}))
-		Expect(f.SkippedDatabases).To(Equal([]string{`"bad\n\"name\xff"`, `"bad\xffname"`}))
+		Expect(f.SkippedDatabases).To(Equal([]string{`"bad\t\"name\xff"`, `"bad\xffname"`}))
 	})
 })

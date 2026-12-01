@@ -311,6 +311,8 @@ type QueryGroup struct {
 	// Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under
 	// which the query is defined, not its name field. A query that several groups match uses the first
 	// of them in the list.
+	// The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,
+	// so `builtin/*` selects them.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
@@ -395,6 +397,8 @@ type Limits struct {
 // Exclude removes queries, metrics and databases from collection.
 type Exclude struct {
 	// Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern.
+	// The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,
+	// so `builtin/*` selects them.
 	//
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=set

@@ -48,7 +48,7 @@ _Appears in:_
 
 | Field | Description | Validation |
 | --- | --- | --- |
-| `queries` _string array_ | Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern. | MaxItems: 64 <br />Optional: \{\} <br /> |
+| `queries` _string array_ | Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern.<br />The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,<br />so `builtin/*` selects them. | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `metrics` _string array_ | Metrics lists full metric names to drop, such as cnpg_pg_stat_database_xact_commit. A name may be<br />a Go path.Match pattern. A query whose metrics are all dropped does not run. | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `databases` _string array_ | Databases lists database names to skip: no query runs in them. A name may be a Go path.Match pattern. | MaxItems: 64 <br />Optional: \{\} <br /> |
 
@@ -227,7 +227,7 @@ _Appears in:_
 | --- | --- | --- |
 | `name` _string_ | Name identifies the group. It is unique in the list. | MinLength: 1 <br /> |
 | `interval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Interval is how often the group's queries run. At least 1s. The default is spec.metrics.defaultInterval.<br />A query whose cache_seconds is higher runs at that interval instead. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
-| `queries` _string array_ | Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under<br />which the query is defined, not its name field. A query that several groups match uses the first<br />of them in the list. | MaxItems: 64 <br />MinItems: 1 <br /> |
+| `queries` _string array_ | Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under<br />which the query is defined, not its name field. A query that several groups match uses the first<br />of them in the list.<br />The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,<br />so `builtin/*` selects them. | MaxItems: 64 <br />MinItems: 1 <br /> |
 
 #### TelemetryExporter
 

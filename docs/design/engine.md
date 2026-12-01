@@ -5,17 +5,17 @@
 | Field | Behaviour |
 |---|---|
 | `query` | Runs in its own read-only transaction |
-| `predicate_query` | Runs first in the same transaction and must return one boolean. No row, NULL or false skips the query |
+| `predicate_query` | Runs first in the same transaction and must return one boolean. No row, NULL or false skips the query: the run counts as `ok`, and the query exports no series until a run collects again (`internal/executor/executor.go:180-188`) |
 | `primary`, `master` | Run only when `pg_is_in_recovery()` is false |
 | `runonserver` | Masterminds semver constraint checked against the server version |
-| `target_databases` | Defaults to the application database, else `postgres`. Entries containing `[`, `]`, `*` or `?` are globs (`path.Match`) over databases that allow connections, are not templates, and grant CONNECT to the role |
+| `target_databases` | Defaults to the application database, else `postgres`. Entries containing `[`, `]`, `*` or `?` are globs (`path.Match`) over databases that allow connections, are not templates, and grant CONNECT to the role. Other entries are database names used as given, also when the server has no such database: they count against `maxDatabases`, and their runs fail until it exists (`internal/planner/plan.go:156-181`) |
 | `name`, on the query | Replaces the query key in metric names |
 | `usage` | `LABEL`, `COUNTER`, `GAUGE`, `HISTOGRAM`, `MAPPEDMETRIC`, `DURATION`, `DISCARD` |
 | `name`, on a column | Replaces the column name in metric names |
-| `metric_mapping` / `metrics_mapping` | Text-to-number table for `MAPPEDMETRIC`. Unmapped text drops the sample |
+| `metric_mapping` | Text-to-number table for `MAPPEDMETRIC`. Unmapped text drops the sample. `metrics_mapping`, the spelling CNPG's documentation uses, is ignored, because CNPG's code never reads it |
 | `description` | The metric description |
-| `cache_seconds` | Minimum collection interval for the query |
-| `pg_version` | Semver range; the column is skipped outside it |
+| `cache_seconds` | Minimum collection interval for the query, a departure listed below |
+| `pg_version` | Parsed and ignored, as in CNPG, whose parser reads it and whose collector never uses it |
 
 Naming and values, copied from CNPG:
 
@@ -30,17 +30,20 @@ Naming and values, copied from CNPG:
 - If the result has a different number of columns than the mapping, the query is skipped with a warning. A label that can't be turned into text drops its row.
 - `HISTOGRAM` column `x` reads `x` (upper bounds), `x_bucket` (cumulative counts), `x_sum` and `x_count`, pairing bounds and counts as CNPG does.
 
-Golden tests built from CNPG's code and default queries at v1.30.1 and `main` pin these behaviours.
+Golden files of CNPG's default queries at v1.30.1 and `main` pin the metric names, kinds and labels (`internal/queries/testdata/defaults-*.golden.json`). Table tests ported from CNPG's conversion functions pin the values (`internal/queries/convert_test.go`, `internal/queries/sample_test.go`).
 
 Where the engine departs from CNPG (every other behaviour copies it):
 
 - labels are matched to result columns by name; CNPG pairs them by position, which swaps values when the YAML order differs;
 - a label value that isn't valid UTF-8 drops its row, as CNPG's exporter drops that metric, so one bad value can't fail a whole OTLP request;
 - the predicate's value is converted with `database/sql`'s rules for booleans, as CNPG's `sql.NullBool` scan does;
-- a `metrics_mapping` that isn't a map of numbers is ignored with a warning, because CNPG ignores the key; with both keys, `metric_mapping` wins;
-- a `pg_version` that doesn't parse is ignored with a warning;
-- a query with empty SQL, an invalid `runonserver`, more than 32 labels or a metric name starting with `cnpg_otel_` is disabled at load, with the reason;
+- a `pg_version` that doesn't parse gets a load warning;
+- a query with empty SQL, an invalid `runonserver`, more than `limits.maxLabelsPerSeries` label columns (default 32) or a metric name starting with `cnpg_otel_` is disabled at load, with the reason;
 - a column-count mismatch counts as a run error, where CNPG only logs it;
+- a column listed twice takes its last declaration, and a label column listed twice counts once, where CNPG exports none of that query's metrics;
+- a `HISTOGRAM` row whose bounds or counts array is empty drops the sample, where CNPG exports its count and sum with no buckets;
+- a `HISTOGRAM` row with a NaN bound drops the sample, where CNPG exports a NaN bucket. OTLP requires explicit bounds to be strictly increasing, which no ordering with NaN can be, so the point would be invalid (`go.opentelemetry.io/proto/otlp` v1.11.1 `HistogramDataPoint.ExplicitBounds`, `internal/queries/histogram.go:51-53`);
+- `cache_seconds` sets a minimum collection interval ([Scheduling](#scheduling)), where CNPG parses the field and doesn't implement it (CNPG `main` `docs/src/monitoring.md:811-814`). It changes when the SQL runs, not the series;
 - a file that stops parsing keeps its last good version; a file that never parsed is skipped, as in CNPG.
 
 ## Planning
@@ -57,15 +60,16 @@ When the version, the recovery state or the database list changes, the plan is r
 
 A failed facts round is retried after 1s, 2s, 4s and so on, up to one planning cycle. A run that loses its connection asks for an early round, at most once a second. Facts rounds bypass the connection pool's reconnect backoff, so `up` and the plan follow a recovered server within one cycle (`internal/engine/engine.go:607-631,660-715,781-805`).
 
-Superuser refusal. The session role must not be a superuser. Every facts round and every run reads `rolsuper` for it. While it is true, the sidecar publishes an empty plan, closes its connections and opens a new pool, runs no query, reports no `cnpg_collector_up`, exports no database data, logs the reason once, and exports `cnpg_otel_check{check="superuser"}` = 1 with its other self-metrics. The next round comes after one planning cycle, with no backoff, and lifts the refusal once the role is no longer a superuser. A run that finds the role in its own transaction asks for a facts round (`internal/engine/engine.go:557-561,717-739`, `internal/executor/executor.go:176-178`). Cost: a misconfigured Cluster shows as an idle sidecar and a check, with no error in the Cluster status.
+Superuser refusal. The session role must not be a superuser. Every facts round and every run reads `rolsuper` for it. While it is true, the sidecar publishes an empty plan, closes its connections and opens a new pool, runs no query, exports no database data, logs the reason once, and exports `cnpg_otel_check{check="superuser"}` = 1 with its other self-metrics and the built-ins computed from the Cluster. A refused round reports no `cnpg_collector_up` and counts as a collection error (`cnpg_collector_last_collection_error` 1). A round that fails for another reason during the refusal sets `up` to 0 and leaves the `superuser` check at 1 (`internal/engine/engine.go:680-697`). The next round comes after one planning cycle, with no backoff, and lifts the refusal once the role is no longer a superuser. A run that finds the role in its own transaction asks for a facts round (`internal/engine/engine.go:557-561,717-739`, `internal/executor/executor.go:176-178`). Cost: a misconfigured Cluster shows as an idle sidecar and a check, with no error in the Cluster status.
 
 ## Scheduling
 
 - A query's effective interval is the larger of its group interval (or `defaultInterval`) and its `cache_seconds`.
+- Group patterns are `path.Match` globs over query keys, built-ins included. A query takes the first group that matches it. A load warning names a query that several groups match, and a pattern that matches no query. A group without an interval takes `defaultInterval` (`internal/settings/settings.go:346-386`).
 - There is one worker per target database.
 - Jitter and an initial delay keep instances from querying in step. The first run comes after `U[0, min(interval, 10s))`. Each later run is due one interval plus `U[0, min(interval/10, 1s))` after the previous due time, and never sooner than one interval after the previous run actually started. Jitter is never negative, because `cache_seconds` is a minimum.
 - If a run is still going when the next one is due, the next is skipped and counted.
-- A run waits for a pool slot for at most its interval (the query timeout when the job has none), and its deadline starts once it holds the slot. A run that gets no slot in time is skipped and counted, and stops its series like a timeout (`internal/executor/executor.go:115-143`, `internal/engine/engine.go:554-565`).
+- A run waits for a pool slot for at most its interval (the query timeout when the job has none), and its deadline starts once it holds the slot. A run that gets no slot in time is skipped and counted, and stops its series like a timeout (`internal/executor/executor.go:115-143`, `internal/engine/engine.go:554-565`). A pool swap wakes every run waiting for a slot in the earlier pool at once: the run ends as `skipped`, and the job's next run uses the new pool.
 - A failed query keeps its share of `maxSeriesTotal` until its next success, or until a plan change drops its entry. The failure stops the export of its series but not the entry's size in the total that the cap counts (`internal/snapshot/snapshot.go:86-98,161-182`). The same entry keeps the counters' start times across the failure ([Export](#export)), and the next success replaces it.
 - Queries run one at a time per database. Pipelined batches stay out: the measurements show no skipped run and 0.7m of CPU ([performance.md](performance.md)).
 
@@ -81,12 +85,13 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 - `maxDatabases` caps how many databases one query expands to (default 50), and `exclude.databases` removes databases by name or glob.
 - Groups set only an interval. They have no database list, because a query's `target_databases` already picks its databases.
 - Session and transaction settings are those in [architecture.md](architecture.md#postgresql). Each run's context deadline is the query timeout plus 2s and starts when the run holds its pool slot, so PostgreSQL's `statement_timeout` fires first and the connection survives.
-- Each query has a row cap and a series cap. A run that exceeds either is discarded and counted, and the self-metric records how many series it would have produced.
+- Each query has a row cap, `maxRowsPerQuery`, and a series cap, `maxSeriesPerQuery`, both 10000 by default. A run that exceeds either is discarded and counted as `capped`. `cnpg_otel_query_capped_series` records the series the run had counted when it stopped: every series at the series cap, because that run reads the result to the end, and only the series of the rows before the cap at the row cap, because that run stops reading.
 - `maxSeriesTotal` caps the whole snapshot. When a run would exceed it, that run is discarded and counted the same way.
-- Label values are capped in length, and series in label count.
+- A row with a label value longer than `maxLabelValueLength` (default 1024 bytes) is dropped and counted as `label_too_long`. A query with more than `maxLabelsPerSeries` label columns (default 32) is disabled at load.
 - Shipped per-object queries keep their row count bounded in SQL with `ORDER BY … LIMIT`.
-- Every goroutine that runs on outside data recovers a panic, logs the stack and keeps running: a query run (counted as an error), the control loop's events, the scheduler's runs and skips, the export tick, the Kubernetes source's reports and watch starts, and the functions of the commands' errgroups (`internal/safe/safe.go`, `internal/executor/executor.go:90-113`, `internal/engine/engine.go:248-265`, `internal/scheduler/scheduler.go:219-227`, `internal/export/loop.go:55`, `internal/cli/instance.go:171-182`).
-- A repeated error is logged once when a failure starts and once when it recovers: query failures by query, database and outcome, facts rounds, the configuration watch and the export loop (`internal/engine/errlog.go`, `internal/export/loop.go:156-164`).
+- Every goroutine that runs on outside data recovers a panic, logs it with its stack at the default level and keeps running: a query run (counted as an error), the control loop's events, the scheduler's runs and skips, the export tick, the Kubernetes source's reports and watch starts, client-go's own goroutines (the reflector and the decoding of watch events), and the functions of the `instance` command's errgroup (`internal/safe/safe.go`, `internal/executor/executor.go:90-113`, `internal/engine/engine.go:248-265`, `internal/scheduler/scheduler.go:219-227`, `internal/export/loop.go:55`, `internal/cli/instance.go:171-182`). A site that panics again with the same text logs nothing more until it returns normally once (`internal/safe/safe.go:19-38`).
+- A panic or an error that reaches the `instance` command's errgroup stops the engine and the Kubernetes source. The process then idles until the Pod restarts, with the reason in its log, because exiting would restart the container (`internal/cli/instance.go:118-131,161-167`).
+- A repeated error is logged once when a failure starts and once when it recovers: query failures by query, database and outcome, facts rounds, the configuration watch and the export loop. The export loop also logs again when the kind of failure changes: another `error.type`, a failed collection or a rejection (`internal/engine/errlog.go`, `internal/export/loop.go:156-164`).
 - A run over the row cap cancels its statement on the server instead of reading the rest. A run over the series cap keeps counting without keeping samples. The duplicate check remembers at most `maxSeriesPerQuery + 1` series IDs, so the count of a capped run can overcount a series that repeats (`internal/executor/executor.go:253-341`).
 - An excluded metric's column becomes a discard, so the column-count check still holds. A query whose every metric is excluded never runs.
 
@@ -95,14 +100,17 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
 - For each query and database, the snapshot holds the last successful result as ready-to-export points, plus the time it was observed.
 - A successful run replaces its entry atomically.
 - A failed run stops the export of its series, which matches CNPG, where a failed query produces no series. The entry keeps its counters' start times and its share of `maxSeriesTotal` until the next success or a plan change that drops it ([Scheduling](#scheduling)). A run that gets no pool slot in time, or that finds a superuser role, fails the entry the same way. A run caught in a pool swap leaves the earlier entry as it was. A skipped run is only counted, because the run that made it late has just stored fresh data (`internal/engine/engine.go:521-578`).
-- If one result holds two rows with the same label set, the first row is kept, the rest are dropped, and a `duplicate` outcome is counted. The golden tests reproduce two CNPG exporter failures on duplicate series: one during a rolling upgrade, one with several replication slots.
+- If one result holds two rows with the same label set, the first row is kept, and the rest are dropped and counted in `cnpg_otel_query_dropped_series_total{reason="duplicate"}`.
+- Two entries can hold the same series, for example a query that targets several databases and returns no database label. At export the entry first by query key, then by database, keeps the series, and every other copy counts as `duplicate` on each export. `cnpg_otel_series` and the `maxSeriesTotal` cap count every copy (`internal/snapshot/snapshot.go:184-224`).
+- Across queries, a metric name keeps the kind of its first series, and series of another kind are dropped and counted as `duplicate`. A built-in computed from the Cluster wins over a snapshot series of the same name and labels, and the snapshot series counts as `duplicate` (`internal/export/producer.go:75-114`).
+- Tests pin these rules: `internal/executor/executor_integration_test.go:344-352,392-398`, `internal/export/producer_test.go:166-187` and `internal/snapshot/snapshot_test.go:221`.
 - After a switchover, the primary-only metric comes only from the new primary at most T + 52 s after `status.currentPrimary` names it, and the `resilience` suite checks this (`test/e2e/resilience/switchover_test.go:19-29,67`). The 52 s are one planning cycle (30 s), in which the instances' facts rounds see the new roles and the plan is rebuilt, plus 10 s of first-run jitter (`scheduler.MaxInitialDelay`), one 10 s export interval and 2 s of margin. The jitter and the export interval are the lag of observing a first point and not part of the replan, so the replan itself takes one 30 s cycle.
 
 ## Export
 
 - One OTel MeterProvider with a `ManualReader`, fed by a Producer that reads the snapshot, and the engine's own export loop at `metrics.interval`. A `PeriodicReader` can't offset its first tick, and its batching gives every batch a full timeout. The loop sets its own resource after each collection, because `WithResource` merges `OTEL_RESOURCE_ATTRIBUTES` into it.
   - Producer data bypasses the SDK's temporality and aggregation selectors.
-  - The loop exports one tick at a time and counts the ticks it skips instead of piling them up. A tick is split into requests of at most 2000 points, and one deadline of 0.9 × `metrics.interval` covers every request and retry of that tick. A request that the SDK refuses as too large is halved and sent again as two requests, under the same tick deadline (`internal/export/loop.go:96-154`, `internal/export/classify.go:21-29`).
+  - The loop exports one tick at a time and counts the ticks it skips instead of piling them up. A tick is split into requests of at most `metrics.maxPointsPerRequest` points (default 2000), and one deadline of 0.9 × `metrics.interval` covers every request and retry of that tick. A request that the SDK refuses as too large is halved and sent again as two requests, under the same tick deadline (`internal/export/loop.go:96-154`, `internal/export/classify.go:21-29`).
 - Every export sends the latest snapshot of every group, stamped with the export time. Query intervals only set when the SQL runs.
 - Counter StartTime follows the OTel reset rule:
   - the first point of a series has StartTime equal to its time;
@@ -115,11 +123,11 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
   - the overflow bucket is the count minus the last cumulative count, clamped at 0.
 - Units stay empty, and descriptions come from the YAML.
 - OTLP exporter:
-  - `http/protobuf` by default, as the OTLP spec says. gRPC is supported, but each sidecar then stays on one collector Pod, so the docs explain `max_connection_age` on the gateway;
+  - `http/protobuf` by default, as the OTLP spec says. gRPC is supported, but each sidecar then stays on one collector Pod, so the docs explain `max_connection_age` on the gateway. Over gRPC the connection reconnects with grpc-go's backoff capped at half the export interval, so a collector that comes back is used within one interval (`internal/export/exporter.go:146-157`);
   - TLS with server name, minimum version, the system CA pool plus an optional CA, optional mTLS and optional headers. The exporter reads its TLS and headers files once when it is built. A change in the content of one of them, or in any exporter setting, builds a new exporter (`internal/export/exporter.go:41-57`, `internal/engine/engine.go:375-406`);
-  - its own HTTP client and gRPC connection, so no `OTEL_EXPORTER_OTLP_*` or proxy variable changes where or how it sends. Go's system CA pool still honours `SSL_CERT_FILE` and `SSL_CERT_DIR`;
-  - gzip;
-  - a timeout shorter than `metrics.interval`;
+  - its own HTTP client and gRPC connection, so no `OTEL_EXPORTER_OTLP_*` or proxy variable changes where or how it sends. Go's system CA pool still honours `SSL_CERT_FILE` and `SSL_CERT_DIR`. The HTTP client follows no redirect, so headers never reach another host, and a redirect is an export error (`internal/export/exporter.go:107-113`);
+  - gzip by default, or no compression with `exporter.compression: none`;
+  - a per-attempt timeout above 0 and at most half of `metrics.interval`, by default the lower of 10 s and half the interval;
   - retries with backoff for transient errors, as the OTLP spec requires, with timeout and retries bounded to finish within `metrics.interval`;
   - partial-success responses counted as rejected points, never retried (the SDK's error type is internal, so the engine recognises its text);
   - requests capped at 16 MiB over HTTP and 4 MiB over gRPC (the collector's gRPC default), batched by data points, and halved when a request is still too large;
@@ -129,7 +137,7 @@ Superuser refusal. The session role must not be a superuser. Every facts round a
   - `service.namespace` = namespace;
   - `service.instance.id` = `<namespace>.<pod>.otel-metrics`;
   - `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.node.name` and `k8s.container.name`;
-  - the Cluster labels listed in `resourceLabels`, as `cnpg.cluster.label.<label key>` with the label's value. The key is the project's own: semconv v1.45.0 has no rule for a custom resource's labels, and `k8s.cluster.*` names the Kubernetes cluster. Cost: a later semconv rule means a rename. A listed label the Cluster doesn't carry adds nothing. The instance-role label `cnpg.io/instanceRole` is never copied, because it changes at switchover: the CRD rejects it, and the sidecar ignores it with a warning. The CRD rejects only that key; `role` is a Pod label, and rejecting it would block a Cluster label of the same name;
+  - the Cluster labels listed in `resourceLabels`, as `cnpg.cluster.label.<label key>` with the label's value. The key is the project's own: semconv v1.43.0, which the resource uses (`internal/export/resource.go:8`), has no rule for a custom resource's labels, and `k8s.cluster.*` names the Kubernetes cluster. Cost: a later semconv rule means a rename. A listed label the Cluster doesn't carry adds nothing. The instance-role label `cnpg.io/instanceRole` is never copied, because it changes at switchover: the CRD rejects it, and the sidecar ignores it with a warning. The CRD rejects only that key; `role` is a Pod label, and rejecting it would block a Cluster label of the same name;
   - the sidecar version, in the instrumentation scope;
   - the `TelemetryExporter`'s `resourceAttributes`, and `OTEL_RESOURCE_ATTRIBUTES` from `envFrom`, parsed strictly: keys and values are percent-decoded, and an entry without `=`, with an empty key, an unencoded `=` in its value, a bad escape or invalid UTF-8 drops the whole value, with a warning that gives the entry's position. One string that isn't valid UTF-8 would fail a whole OTLP request.
 
@@ -143,7 +151,7 @@ The sidecar produces every metric of CNPG's `pkg/management/postgres/webserver/m
 
 | Metrics | Source |
 |---|---|
-| `up` (with `cluster` label) | 1 when the last facts round succeeded, 0 when it failed. Not reported before the first round or while the session role is a superuser. No unit, as in CNPG (`internal/engine/engine.go:198-220`) |
+| `up` (with `cluster` label) | 1 when the last facts round succeeded, 0 when it failed. Not reported before the first round, or after a round that found a superuser session role. No unit, as in CNPG (`internal/engine/engine.go:198-220`) |
 | `postgres_version` | `server_version_num` of the newest facts round, with CNPG's `full` and `cluster` labels (`internal/builtin/builtin.go:45-50`) |
 | `pg_wal` | The rows `count`, `size`, `min`, `max`, `keep` and `slots_max` from `pg_ls_waldir()` and `pg_settings` in one query (`internal/queries/builtin.go:29-36`). The rows `volume_size` and `volume_max` come from the Cluster's `walStorage` (`internal/builtin/builtin.go:96-106`) |
 | `pg_wal_archive_status` | `pg_ls_archive_statusdir()`, rows `ready` and `done` (`internal/queries/builtin.go:38-40`) |
@@ -164,14 +172,14 @@ Parity with CNPG's endpoint is a pass condition of the `collector-metrics` suite
 
 The prefix is `cnpg_otel_`, and every label value comes from configuration, so the series count is bounded:
 
-- query runs by query, database and outcome (`ok`, `error`, `timeout`, `skipped`, `capped`, and `denied` for SQLSTATE 42501);
+- query runs by query, database and outcome (`ok`, `error`, `timeout`, `skipped`, `capped`, and `denied` for SQLSTATE 42501). `skipped` counts a run the scheduler skipped because the previous one was still going, a run that got no pool slot in time, a run caught in a pool swap, and a run that found a superuser role;
 - last run duration and last success time, by query and database;
 - effective interval, by query;
-- config reloads and load errors, by source, and duplicate keys;
+- config reloads and load errors, by source, and duplicate keys, by source. The series of a source stop when it leaves the configuration;
 - exports by outcome, export duration, and the current number of series;
 - the time of the last successful export, a heartbeat that alerting can use, because a push pipeline has no scrape `up`;
 - the active config generation, as an info metric;
-- live checks by check (`pg_monitor`, `read_only`, `track_io_timing`, `track_wal_io_timing`, `track_functions`, `superuser`), from the last facts round. Cost: one series per check per Pod. The `read_only` check reads `transaction_read_only` inside the engine's read-only transaction, so it stays 1 while the runs are read-only. A check whose setting the server lacks is omitted, and no check can fail a facts round;
+- live checks by check (`pg_monitor`, `read_only`, `track_io_timing`, `track_wal_io_timing`, `track_functions`, `superuser`), from the last facts round that reached PostgreSQL. A failed round leaves them as they were. Cost: one series per check per Pod. The `read_only` check reads `transaction_read_only` inside the engine's read-only transaction, so it stays 1 while the runs are read-only. A check whose setting the server lacks is omitted, and no check can fail a facts round;
 - rejected and dropped points by `error.type`, with names aligned to the `otel.sdk.exporter.*` conventions;
 - Go runtime metrics.
 

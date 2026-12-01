@@ -4,7 +4,7 @@
 
 Sources load in the order CNPG core uses, with later duplicate keys overwriting earlier ones:
 
-1. The built-in queries (`internal/queries/builtin.go:66-130`): `collector`, which produces `cnpg_collector_lo_pages`, and the five `collector_*` queries behind the WAL and synchronous replica built-ins ([engine.md](engine.md#built-in-cnpg_collector_-metrics)).
+1. The built-in query `collector`, which produces `cnpg_collector_lo_pages` (`internal/queries/builtin.go:72-82`). CNPG loads it as a query too, so a source that defines `collector` replaces it, as in CNPG.
 2. ConfigMaps in `spec.monitoring.customQueriesConfigMap` order. CNPG's default set is already first in that list.
 3. Secrets in `spec.monitoring.customQueriesSecret` order.
 4. `MetricQuerySet` objects, in `metrics.querySets` order.
@@ -14,6 +14,7 @@ Rules:
 - `metrics.useClusterMonitoring: false` skips sources 2 and 3.
 - A missing object or key logs a warning and is skipped, as in core.
 - A duplicate key logs a warning and increments a self-metric.
+- The five `collector_*` queries behind the WAL and synchronous replica built-ins ([engine.md](engine.md#built-in-cnpg_collector_-metrics)) are not in the sources' key space, because CNPG computes those metrics in Go code that no ConfigMap key can override. A user query with one of their keys doesn't replace the built-in: both export, as in CNPG.
 
 ## Virtual sources
 
@@ -25,6 +26,8 @@ The engine reads through `engine.Config`: a settings file given with `--config`,
 
 These names appear in logs, `print-config` and the `source` self-metric attribute. Cost: a rename breaks anything keyed on them. With `--config`, sources are file paths.
 
+With `--config`, the settings file is strict YAML: one document, unknown keys rejected, relative paths resolved against the file's directory. Its `exporter.endpoint` is the full signal URL, as in the OTel declarative configuration; only the `TelemetryExporter`'s base URL gets `/v1/metrics`. The engine watches the directories of the settings, query, headers and TLS files, so a rename or a Kubernetes `..data` swap counts as a change. It re-reads the list every 5 s, retries a failed watch at that pace, and logs each failure once when it starts and once when it recovers (`internal/settings/load.go:63-135`, `internal/sources/watch.go:17-33`).
+
 Outcomes of one source:
 
 | Outcome | When | Effect |
@@ -34,37 +37,41 @@ Outcomes of one source:
 | `invalid` | It doesn't parse, or its watch hasn't synced yet | Keeps its last good version, also one from before it went missing; a source that never loaded is skipped |
 | `denied` | The watch got a 403, because the Role doesn't grant the object yet | Keeps its last good version, like `invalid` |
 
-`cnpg_otel_config_loads_total` counts `ok`, `denied`, and `error` for the other outcomes. A parse error of a Secret-backed source gives the line numbers and quotes none of its content, in every output. Cost: less detail when debugging a broken Secret.
+`cnpg_otel_config_loads_total` counts `ok`, `denied`, and `error` for the other outcomes. A parse error of a Secret-backed source gives the line numbers and quotes none of its content, in every output. A failed run of a query from a Secret logs the SQLSTATE and the outcome only, never PostgreSQL's message, because the message can quote parts of the SQL. Cost: less detail when debugging a broken Secret.
 
 ## Parsing and validation
 
 - Parsing follows CNPG's semantics ([engine.md](engine.md#field-semantics)) with a non-strict YAML decoder, so unknown keys are ignored as core ignores them.
-- Both `metric_mapping` (what the code reads) and `metrics_mapping` (what the docs say) are accepted.
+- `metric_mapping` is the mapping, the key CNPG's code reads. CNPG's code never reads `metrics_mapping`, the spelling its documentation uses, so the sidecar ignores it too.
 - Query validation has two tiers:
   - Hard errors are definitions core itself cannot run, such as YAML that doesn't parse. They reject the source, and the previous configuration stays in force.
   - Warnings are what core tolerates, such as an unknown usage or a column-count mismatch at run time. They skip the affected query. A source that loads in core must load here.
 - A query that reads a cluster-wide view, such as a shared catalog, and targets several databases gets a load-time warning, because every database returns the same rows (`internal/queries/define.go:168-169`, `internal/queries/clusterwide.go`).
 - The CRDs reject what one object shows; `clusterconfig.Build` validates again across objects, and the CRDs set no defaults. Cost: a rule the CRD misses shows only as `invalid` in the status.
+- The settings validation requires every interval to be 1 s or more, the query timeout to be between 100 ms and 1073741823 ms, the lock timeout to be above 0 and at most 2147483647 ms, and every limit to be 1 or more. The query timeout bound keeps the idle-in-transaction timeout, twice the query timeout, within PostgreSQL's integer milliseconds. The exporter endpoint must be an http or https URL with a host and no user info, query or fragment, and messages redact it. TLS options with an `http://` endpoint are rejected. All violations are reported together (`internal/settings/settings.go:110-312`).
 - Status messages and sidecar logs name the `TelemetryExporter` fields (`spec.metrics.limits.maxConnections`), not the settings file's paths; with `--config` the messages keep the file's paths.
 
 ## `OTEL_*` keys from `envFrom`
 
 The `TelemetryExporter`'s `envFrom` ConfigMap and Secret may hold the standard `OTEL_EXPORTER_OTLP_*` and `OTEL_RESOURCE_ATTRIBUTES` keys, read through the API (`internal/clusterconfig/otlpenv.go`).
 
-- Explicit `TelemetryExporter` fields win, then the Secret, then the ConfigMap. An `OTEL_EXPORTER_OTLP_METRICS_*` key wins over its generic `OTEL_EXPORTER_OTLP_*` form.
+- Explicit `TelemetryExporter` fields win. Otherwise an `OTEL_EXPORTER_OTLP_METRICS_*` key wins over its generic `OTEL_EXPORTER_OTLP_*` form wherever each is set, and for the same key the Secret wins over the ConfigMap. An empty value counts as unset (`internal/clusterconfig/otlpenv.go:35-52`).
 - Rejected, with the key named: the file-path keys (`CERTIFICATE`, `CLIENT_KEY`, `CLIENT_CERTIFICATE`; TLS goes in `spec.exporter.tls`), the `http/json` protocol, a temporality other than cumulative, a default histogram aggregation other than explicit buckets, and headers in the ConfigMap, since headers are credentials.
-- Ignored with a warning: `_INSECURE`, because the endpoint scheme selects TLS, and `OTEL_SERVICE_NAME`, because `service.name` is the Cluster name.
+- Also rejected: a `_TIMEOUT` above half the export interval.
+- Ignored with a warning: `_INSECURE`, because the endpoint scheme selects TLS, `OTEL_SERVICE_NAME`, because `service.name` is the Cluster name, an unknown `_PROTOCOL` or `_COMPRESSION` value, and a `_TIMEOUT` that isn't a positive number of milliseconds. Other keys are ignored silently.
+- `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is used as is. `OTEL_EXPORTER_OTLP_ENDPOINT`, like `exporter.endpoint`, gets `/v1/metrics` over http/protobuf (`internal/clusterconfig/otlpenv.go:94-168`).
+- A missing `envFrom` ConfigMap or Secret logs a warning, like a missing query source, and counts as empty.
 - Values are never put in messages, since a Secret may hold them.
 
 Cost: an env file the Go SDK accepts may be rejected here.
 
 ## Hot reload
 
-- The sidecar watches its Cluster, its `TelemetryExporter` and every object `clusterconfig.References` lists, each with its own informer and a `metadata.name` field selector. It recomputes that set after every Cluster or exporter event, starts the new watches and stops the others.
+- The sidecar watches its Cluster, its `TelemetryExporter` and every object `clusterconfig.References` lists, each with its own informer and a `metadata.name` field selector. It recomputes that set after every Cluster or exporter event, starts the new watches and stops the others. Two exceptions: the objects of the last settings that built stay watched until settings naming others build or there is no configuration, and every watch stays while the Cluster or the exporter is denied or doesn't decode (`internal/kubesource/source.go:299-317,551-574`).
 - The settings come from the Cluster, its plugin parameters, the exporter, the `envFrom` data and the password Secret's username. The engine digests the JSON of the settings the source built, so only the fields the settings hold count, and Cluster status updates and unrelated annotations never reach it (`internal/kubesource/source.go:539-577`). The reload digest also covers the content of every source and of the exporter's files, headers and TLS (`internal/engine/reload.go:56-106`). Cost: an event that changes nothing still costs one digest.
 - A configuration that isn't ready, because a watch hasn't synced or was denied, is logged once per reason at info level, and each Build warning once at warning level. Neither is an error (`internal/engine/engine.go:347-373`, `internal/kubesource/source.go:565-570`).
 - While the Cluster isn't known yet, the plugin isn't enabled for it, its `auth` is invalid or the exporter is missing, there is nothing to run: the engine stops its export loop, its queries and its pool, logs each new reason once, and keeps watching.
-- It rebuilds the plan only when an input that affects queries changes: query sources, the `spec.monitoring` lists, the exporter's query settings, or the facts of [engine.md](engine.md#planning). Cluster status updates, which can arrive every second, do not trigger a rebuild.
+- It rebuilds the plan, with a new configuration generation, when the settings or the content of a query source change, and when the facts of [engine.md](engine.md#planning) change. Cluster status updates, which can arrive every second, change neither, so they trigger no rebuild. A change to the exporter's files alone rebuilds only the exporter and keeps the generation. A rebuild keeps the next due time of every job whose interval and definition are unchanged, and the snapshot entry of every job whose definition is unchanged (`internal/engine/reload.go:116-143,289-292`, `internal/scheduler/scheduler.go:85-89`).
 - Change events coalesce. The reload runs 1 s after the first event of a burst, so a steady stream of events can't postpone it (`internal/engine/engine.go:42-43,248-261,826-832`). A rebuild validates and swaps the plan atomically. Snapshot entries of queries whose definition didn't change are kept across the swap, so their series never vanish. CNPG's own instance manager rebuilds its query collector on every Cluster change, and scrapes in between have no query metrics. During bursts of Cluster changes CNPG's endpoint has also served a short body without its query families while `cnpg_collector_up` stays 1 and `cnpg_collector_last_collection_error` stays 0.
 - A change to the exporter settings, to the content of its TLS or headers files, or to the resource attributes builds a new exporter and a new export loop, and the old loop shuts its exporter down. A change to the connection settings, the limits or the planning cycle swaps the connection pool (`internal/engine/engine.go:375-424,486-499`, `internal/engine/reload.go:98-145`).
 - When a new ConfigMap name appears in the Cluster, the sidecar's watch may get a 403 until the plugin has updated the Role, which the identity controller does on the change itself. The source is `denied` meanwhile, and the informer retries with backoff. A query set added to the exporter is granted by the identity controller without a Cluster reconcile.
@@ -75,7 +82,7 @@ The `instance` command has four subcommands for checking a configuration by hand
 
 - `validate` checks the settings and the query sources without connecting, and reports a missing source as a warning;
 - `test` runs every planned query once and prints the series;
-- `print-config` prints the effective settings, the sources and the plan, with the skip reason per query and database, and no Secret value;
-- `preflight` checks PostgreSQL and Kubernetes access with the engine's connection settings and prints a JSON report.
+- `print-config` prints the effective settings, the sources and the plan, with the skip reason per query and database. It shows no header value, password or key material, only their virtual file names, but the settings it prints can hold values read from the `envFrom` Secret and the password Secret's username ([docs/security.md](../security.md#values-that-other-outputs-show));
+- `preflight` checks access by hand and prints a JSON report: the process UID, whether the Pod's default token is visible, the sidecar token's user name and whether it can read its Cluster, and a PostgreSQL login that runs `pg_ls_waldir()` and `pg_ls_archive_statusdir()` in the engine's read-only transaction at the default limits and refuses a superuser role. The connection comes from its flags, not from the Cluster or the exporter. They default to peer mode (`/controller/run`, `cnpg_metrics_exporter`, database `postgres`). In password mode the password comes from `--password-secret` (key `password`, read with the sidecar token) or `$PGPASSWORD` (`internal/cli/instance.go:192-238`, `internal/preflight`).
 
 Without `--config`, `validate`, `test` and `print-config` read a snapshot of the Kubernetes source through the sidecar token. Cost: they wait for the token and the watched objects, up to 15 s (`internal/cli/instance.go:35-36`).

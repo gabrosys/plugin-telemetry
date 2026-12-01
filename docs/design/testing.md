@@ -23,7 +23,7 @@ testcontainers-go with `ghcr.io/cloudnative-pg/postgresql:18.7` in a generic con
 - statement and lock timeouts, the row and series caps, and read-only sessions;
 - type conversions;
 - the `pg_ls_*` permissions and the built-in queries against PostgreSQL 18;
-- the connection pool: a release closes the connection and returns once its backend has exited, also for a connection released mid-statement, and the pool stays within a role connection limit equal to `maxConnections` (`internal/pg/pool_integration_test.go:185-256`).
+- the connection pool: a release closes the connection and returns once its backend has exited; a connection released mid-statement is closed and frees its slot; and the pool stays within a role connection limit equal to `maxConnections` (`internal/pg/pool_integration_test.go:185-256`).
 
 The `internal/cli` integration specs use `NodeTimeout`, not `SpecTimeout`, because a spec timeout also covers the Ordered `BeforeAll`'s image pull and PostgreSQL start.
 

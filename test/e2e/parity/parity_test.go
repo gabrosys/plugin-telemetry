@@ -29,7 +29,6 @@ const (
 	baseOne     = "cnpg_e2e_base_one"
 	peerBackend = `cnpg_backends_total{application_name="plugin-peer-2",datname="",state="active",usename="streaming_replica"}`
 	walCount    = `cnpg_collector_pg_wal{value="count"}`
-	walMin      = `cnpg_collector_pg_wal{value="min"}`
 	syncMax     = `cnpg_collector_sync_replicas{value="max"}`
 	syncSeen    = `cnpg_collector_sync_replicas{value="observed"}`
 	// The edited copy's cnpg_last_update_timestamp; the fixture's is afterUpdate.
@@ -632,20 +631,6 @@ var _ = Describe("Bracket", func() {
 			Expect(checkOf(checks, `cnpg_collector_up{cluster="plugin-peer"}`).Rule).To(Equal("fenced-frozen"))
 			Expect(checkOf(checks, syncMax).Verdict).To(Equal("fail"))
 		})
-
-		DescribeTable("the v1.30.1 pg_wal rule applies only when asked",
-			func(series string, our float64, loose bool, verdict, rule string) {
-				c := checkOf(bracket(set(series, our), parity.Options{LooseWALCount: loose}), series)
-				Expect(c.Verdict).To(Equal(verdict), c.Detail)
-				Expect(c.Rule).To(Equal(rule))
-			},
-			Entry("count under CNPG's, not asked", walCount, 3.0, false, "fail", "bracket"),
-			Entry("count under CNPG's, asked", walCount, 3.0, true, "pass", "v1.30.1-wal-regex"),
-			Entry("count equal to CNPG's, asked", walCount, 5.0, true, "pass", "v1.30.1-wal-regex"),
-			Entry("count over CNPG's, asked", walCount, 6.0, true, "fail", "v1.30.1-wal-regex"),
-			Entry("size under CNPG's, asked", `cnpg_collector_pg_wal{value="size"}`, 1.0, true, "pass", "v1.30.1-wal-regex"),
-			Entry("min under CNPG's, asked", walMin, 4.0, true, "fail", "bracket"),
-		)
 
 		It("fails a gated series when unbracketable or one-sided, and only a gated one", func() {
 			gate := func(metric string) bool { return strings.HasPrefix(metric, "cnpg_collector_") }

@@ -4,7 +4,7 @@
 
 Sources load in the order CNPG core uses, with later duplicate keys overwriting earlier ones:
 
-1. The built-in query `collector`, which produces `cnpg_collector_lo_pages` (`internal/queries/builtin.go:72-82`). CNPG loads it as a query too, so a source that defines `collector` replaces it, as in CNPG.
+1. The built-in query `collector`, which produces `cnpg_collector_lo_pages` (`internal/queries/builtin.go:71-81`). CNPG loads it as a query too, so a source that defines `collector` replaces it, as in CNPG.
 2. ConfigMaps in `spec.monitoring.customQueriesConfigMap` order. CNPG's default set is already first in that list.
 3. Secrets in `spec.monitoring.customQueriesSecret` order.
 4. `MetricQuerySet` objects, in `metrics.querySets` order.

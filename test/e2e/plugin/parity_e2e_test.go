@@ -63,7 +63,7 @@ func itParity(target func() parityTarget) {
 		Expect(t.c.Get(ctx, client.ObjectKey{Namespace: t.ns, Name: exporterName}, &exporter)).To(Succeed())
 		Expect(exporter.Spec.Metrics.Interval).NotTo(BeNil(), "spec.metrics.interval")
 
-		o := parity.Options{LooseWALCount: t.env.CNPGVersion == "v1.30.1"}
+		var o parity.Options
 		if t.mode == "password" {
 			o.Skip = map[string]string{}
 			for _, name := range []string{"idle", "interval", "count"} {

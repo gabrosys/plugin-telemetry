@@ -304,9 +304,8 @@ var _ = Describe("collector-metrics", Ordered, func() {
 			}
 		}
 		o := parity.Options{
-			Gate:          func(metric string) bool { return strings.HasPrefix(metric, builtinPrefix) },
-			Skip:          skip,
-			LooseWALCount: env.CNPGVersion == "v1.30.1",
+			Gate: func(metric string) bool { return strings.HasPrefix(metric, builtinPrefix) },
+			Skip: skip,
 		}
 
 		title := fmt.Sprintf("Collector metrics: CNPG %s, %s, %s", env.CNPGVersion, state, pod)

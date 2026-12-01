@@ -36,11 +36,8 @@ const (
 	ruleBracket       = "bracket"
 	ruleSelfMeasuring = "self-measuring"
 	ruleQueryCache    = "cnpg-query-cache"
-	// ruleWALRegex: v1.30.1 counts WAL files with ^[0-9A-F]{24}, without $, so .partial and .backup files
-	// count too (pkg/management/postgres/webserver/metricserver/wal.go:147); v1.30.2 and main anchor it.
-	ruleWALRegex = "v1.30.1-wal-regex"
-	ruleCNPGOnly = "cnpg-only"
-	ruleOursOnly = "ours-only"
+	ruleCNPGOnly      = "cnpg-only"
+	ruleOursOnly      = "ours-only"
 )
 
 // SelfMeasuring are CNPG's metrics that measure its collector (pg_collector.go:112-129,136-141 at v1.30.2).
@@ -75,9 +72,8 @@ type Check struct {
 
 // Options tune Bracket.
 type Options struct {
-	Gate          func(metric string) bool // nil gates nothing
-	Skip          map[string]string        // series or metric name to exception name
-	LooseWALCount bool                     // v1.30.1-wal-regex
+	Gate func(metric string) bool // nil gates nothing
+	Skip map[string]string        // series or metric name to exception name
 }
 
 // Bracket checks ours against CNPG's samples before and after it. A series passes when CNPG's before sample is
@@ -115,7 +111,7 @@ func Bracket(before, after, ours []Series, o Options) []Check {
 			checks = append(checks, s.expected(metric, series))
 		default:
 			for _, name := range series {
-				checks = append(checks, s.bracket(name, o.LooseWALCount))
+				checks = append(checks, s.bracket(name))
 			}
 		}
 		for i := range checks {
@@ -207,7 +203,7 @@ func (s sides) skipped(name, exception string) Check {
 	return c
 }
 
-func (s sides) bracket(name string, looseWAL bool) Check {
+func (s sides) bracket(name string) Check {
 	c := s.check(name, ruleBracket)
 	b, o, a := c.Before, c.Ours, c.After
 	c.Verdict = verdictNotCompared
@@ -240,11 +236,6 @@ func (s sides) bracket(name string, looseWAL bool) Check {
 	if o.Kind == kindHistogram {
 		ok = ok && between(b.Sum, o.Sum, a.Sum)
 		c.Detail = "count " + rangeDetail(b.Value, o.Value, a.Value) + "; sum " + rangeDetail(b.Sum, o.Sum, a.Sum)
-	}
-	if looseWAL && o.Metric == "cnpg_collector_pg_wal" && (o.Labels["value"] == "count" || o.Labels["value"] == "size") {
-		c.Rule = ruleWALRegex
-		ok = o.Value <= max(b.Value, a.Value) // false for any NaN
-		c.Detail = fmt.Sprintf("ours %s, at most CNPG's larger %s", number(o.Value), number(max(b.Value, a.Value)))
 	}
 	c.Verdict = verdictFail
 	if ok {

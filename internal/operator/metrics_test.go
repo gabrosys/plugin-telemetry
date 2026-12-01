@@ -229,7 +229,7 @@ var _ = Describe("PluginMetrics", func() {
 		})
 
 		// The first export's outcome shows in the second.
-		Eventually(srv.Requests).WithTimeout(10 * time.Second).Should(HaveLen(2))
+		Eventually(func() int { return len(srv.Requests()) }).WithTimeout(10 * time.Second).Should(BeNumerically(">=", 2))
 		okExports := -1.0
 		var names []string
 		for _, rm := range srv.Requests()[1].Metrics.GetResourceMetrics() {

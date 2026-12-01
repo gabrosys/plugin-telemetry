@@ -78,6 +78,8 @@ Run `make help` to list the targets.
 - `e2e-engine`: run the engine e2e suite with Docker, without kind.
 - `e2e-matrix`: run the kind suites on one kind cluster per CNPG version (`v1.30.2`, `main`).
 
+The kind targets deploy the plugin with `hack/deploy.sh`, which needs `perl`.
+
 ## Releases
 
 release-please opens a release PR with the next semantic version, derived from Conventional Commits. Merging it tags the release and pushes the image to a private ghcr.io package.

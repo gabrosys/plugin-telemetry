@@ -250,6 +250,29 @@ var _ = Describe("Samples", func() {
 			absent(samples, "sync_replicas", "value", "observed")
 		})
 
+		// Ported from CloudNativePG main 841c7be08 pkg/postgres/replication/replication_test.go:29-79 (GetSyncReplicasBounds).
+		DescribeTable("min and max",
+			func(minSync, maxSync int, sync *apiv1.SynchronousReplicaConfiguration, wantMin, wantMax float64) {
+				c := legacyCluster(clusterName)
+				c.Spec.MinSyncReplicas, c.Spec.MaxSyncReplicas = minSync, maxSync
+				c.Spec.PostgresConfiguration.Synchronous = sync
+				samples := builtin.Samples(c, podName, clusterName, nil)
+				Expect(value(samples, "sync_replicas", "value", "min")).To(Equal(wantMin))
+				Expect(value(samples, "sync_replicas", "value", "max")).To(Equal(wantMax))
+			},
+			Entry("no synchronous replication", 0, 0, nil, 0.0, 0.0),
+			Entry("legacy fields", 1, 2, nil, 1.0, 2.0),
+			Entry("required durability", 0, 0, &apiv1.SynchronousReplicaConfiguration{
+				Method: apiv1.SynchronousReplicaConfigurationMethodAny, Number: 2, DataDurability: apiv1.DataDurabilityLevelRequired,
+			}, 2.0, 2.0),
+			Entry("unset durability is required", 0, 0, &apiv1.SynchronousReplicaConfiguration{
+				Method: apiv1.SynchronousReplicaConfigurationMethodAny, Number: 1,
+			}, 1.0, 1.0),
+			Entry("preferred durability has no floor", 0, 0, &apiv1.SynchronousReplicaConfiguration{
+				Method: apiv1.SynchronousReplicaConfigurationMethodFirst, Number: 2, DataDurability: apiv1.DataDurabilityLevelPreferred,
+			}, 0.0, 2.0),
+		)
+
 		It("counts all non primary pods as electable", func() {
 			Expect(expected(legacyCluster("example"))).To(Equal(2.0))
 		})

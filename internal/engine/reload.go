@@ -33,13 +33,15 @@ type configuration struct {
 }
 
 // replanner holds the configuration in force and rebuilds the plan when it or the facts change.
-// whilePlanned may be called from any goroutine; every other method runs on the engine's control goroutine.
+// whilePlanned and whileEventPlanned may be called from any goroutine; every other method runs on the engine's control goroutine.
 type replanner struct {
-	cfg    Config
-	stats  *selfmetrics.Stats
-	store  *snapshot.Store
-	errs   *errorLog
-	update func(planner.Plan)
+	cfg   Config
+	stats *selfmetrics.Stats
+	store *snapshot.Store
+	errs  *errorLog
+	// eventErrs is errs for the event queries.
+	eventErrs *errorLog
+	update    func(planner.Plan)
 
 	loader     *sources.Loader
 	events     *sources.EventLoader
@@ -49,15 +51,19 @@ type replanner struct {
 	generation uint64
 	digest     string // of the settings bytes, the sources and the exporter files the last reload read
 
-	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
-	planned   map[snapshot.Key]string // the fingerprint of each planned job
-	sensitive map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
+	// mu guards planned, sensitive, eventPlanned and eventSensitive, and orders the window plans; whilePlanned
+	// and whileEventPlanned hold it while a result is written.
+	mu             sync.RWMutex
+	planned        map[snapshot.Key]string // the fingerprint of each planned job
+	sensitive      map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
+	eventPlanned   map[events.Key]string   // the fingerprint of each planned event job
+	eventSensitive map[string]bool         // sensitive, for the event queries
 
 	windows events.Windows // the window state of each planned event job
 }
 
-func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {
-	return &replanner{cfg: cfg, stats: stats, store: store, errs: errs, update: update}
+func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs, eventErrs *errorLog, update func(planner.Plan)) *replanner {
+	return &replanner{cfg: cfg, stats: stats, store: store, errs: errs, eventErrs: eventErrs, update: update}
 }
 
 // reload reads the settings and digests them with the sources and the exporter files. When the
@@ -293,44 +299,47 @@ func (r *replanner) refuse(ctx context.Context) {
 	r.publish(ctx, planner.Plan{}, planner.Plan{})
 }
 
-// publish makes p the plan: it drops the snapshot entries, self-metrics and failures p no longer has
-// and hands p to the scheduler. It keeps the window state of the event jobs ev keeps and drops the rest.
+// publish makes p the plan and ev the event plan: it drops the snapshot entries, self-metrics, failures and
+// window states the plans no longer have and hands both plans to the scheduler.
 func (r *replanner) publish(ctx context.Context, p, ev planner.Plan) {
-	planned := make(map[snapshot.Key]string, len(p.Jobs))
-	keep := make(map[selfmetrics.QueryDatabase]bool, len(p.Jobs))
-	for _, j := range p.Jobs {
-		planned[snapshot.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
-		keep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
-	}
-	sensitive := map[string]bool{}
-	if r.current != nil {
-		for _, e := range r.current.result.Entries {
-			if r.cfg.Sensitive(e.Source) {
-				sensitive[e.Key] = true
-			}
-		}
-	}
-
-	r.setPlanned(p, planned, sensitive, keep)
-	windows := make(map[events.Key]string, len(ev.Jobs))
-	for _, j := range ev.Jobs {
-		windows[events.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
-	}
-	r.windows.Plan(windows)
+	r.setPlanned(p, ev)
 
 	logger := log.FromContext(ctx)
 	for _, s := range p.Skips {
 		logger.Debug("query not planned", "query", s.Query, "database", s.Database, "reason", s.Reason)
 	}
 	logger.Info("plan updated", "jobs", len(p.Jobs), "skipped", len(p.Skips), "eventJobs", len(ev.Jobs), "eventSkipped", len(ev.Skips))
-	r.update(p)
+	r.update(planner.Plan{Jobs: slices.Concat(p.Jobs, ev.Jobs)})
 }
 
-// setPlanned makes planned the planned jobs and drops what p no longer has, while no result is written.
-func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, sensitive map[string]bool, keep map[selfmetrics.QueryDatabase]bool) {
+// setPlanned makes p and ev the planned jobs and drops what they no longer have, while no result is written.
+func (r *replanner) setPlanned(p, ev planner.Plan) {
+	planned := make(map[snapshot.Key]string, len(p.Jobs))
+	keep := make(map[selfmetrics.QueryDatabase]bool, len(p.Jobs))
+	for _, j := range p.Jobs {
+		planned[snapshot.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
+		keep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
+	}
+	eventPlanned := make(map[events.Key]string, len(ev.Jobs))
+	eventKeep := make(map[selfmetrics.QueryDatabase]bool, len(ev.Jobs))
+	for _, j := range ev.Jobs {
+		eventPlanned[events.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
+		eventKeep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
+	}
+	sensitive, eventSensitive := map[string]bool{}, map[string]bool{}
+	if r.current != nil {
+		for _, e := range r.current.result.Entries {
+			sensitive[e.Key] = sensitive[e.Key] || r.cfg.Sensitive(e.Source)
+		}
+		for _, e := range r.current.events.Entries {
+			eventSensitive[e.Key] = eventSensitive[e.Key] || r.cfg.Sensitive(e.Source)
+		}
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.planned, r.sensitive = planned, sensitive
+	r.eventPlanned, r.eventSensitive = eventPlanned, eventSensitive
 	for _, j := range p.Jobs {
 		r.stats.QueryInterval(j.Query, j.Interval)
 	}
@@ -339,11 +348,17 @@ func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, 
 		return ok && fp == fingerprint
 	})
 	r.stats.Retain(keep)
+	r.stats.RetainEvents(eventKeep)
 	r.stats.Series(r.store.Series())
 	r.errs.retain(func(k snapshot.Key) bool {
 		_, ok := planned[k]
 		return ok
 	})
+	r.eventErrs.retain(func(k snapshot.Key) bool {
+		_, ok := eventPlanned[events.Key(k)]
+		return ok
+	})
+	r.windows.Plan(eventPlanned)
 }
 
 // whilePlanned calls fn, with whether job's source is sensitive, if job is in the plan with its fingerprint,
@@ -353,6 +368,15 @@ func (r *replanner) whilePlanned(job planner.Job, fn func(sensitive bool)) {
 	defer r.mu.RUnlock()
 	if fp, ok := r.planned[snapshot.Key{Query: job.Query, Database: job.Database}]; ok && fp == job.Fingerprint {
 		fn(r.sensitive[job.Query])
+	}
+}
+
+// whileEventPlanned is whilePlanned for the event job job.
+func (r *replanner) whileEventPlanned(job planner.Job, fn func(sensitive bool)) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if fp, ok := r.eventPlanned[events.Key{Query: job.Query, Database: job.Database}]; ok && fp == job.Fingerprint {
+		fn(r.eventSensitive[job.Query])
 	}
 }
 

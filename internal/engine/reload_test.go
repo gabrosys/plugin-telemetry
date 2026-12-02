@@ -13,6 +13,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
@@ -111,7 +112,11 @@ var _ = Describe("Event planning", func() {
 		)
 		ev := sources.EventQuery{Query: "SELECT now() AS ts WHERE $1::timestamptz < $2", TimestampColumn: "ts", Interval: 30 * time.Second, Tolerance: 5 * time.Second}
 		file := func(q sources.EventQuery) string {
-			return fmt.Sprintf("ev:\n  query: %q\n  timestampColumn: %s\n  interval: %s\n  tolerance: %s\n", q.Query, q.TimestampColumn, q.Interval, q.Tolerance)
+			f := fmt.Sprintf("ev:\n  query: %q\n  timestampColumn: %s\n  interval: %s\n  tolerance: %s\n", q.Query, q.TimestampColumn, q.Interval, q.Tolerance)
+			if q.Name != "" {
+				f += fmt.Sprintf("  name: %s\n", q.Name)
+			}
+			return f
 		}
 		h := runWith(func(url string) *memConfig {
 			files := httpFiles()
@@ -123,16 +128,21 @@ var _ = Describe("Event planning", func() {
 			return f, nil
 		}, runOptions{windows: func(w *events.Windows) { windows.Store(w) }})
 		plans := func() int { return h.logged(`"msg"="plan updated"`) }
-		state := func(q sources.EventQuery) *events.State {
-			return windows.Load().Get(events.Key{Query: "ev", Database: "postgres"}, events.Define("ev", q, queries.Options{}).Fingerprint)
+		key := events.Key{Query: "ev", Database: "postgres"}
+		state := func(q sources.EventQuery) (events.State, bool) {
+			return windows.Load().Get(key, events.Define("ev", q, queries.Options{}).Fingerprint)
 		}
 		lower := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 		succeed := func(q sources.EventQuery) {
 			GinkgoHelper()
-			s := state(q)
-			Expect(s).NotTo(BeNil())
+			s, ok := state(q)
+			Expect(ok).To(BeTrue())
 			Expect(s.First()).To(BeTrue())
-			s.Lower, s.Upper = lower, lower.Add(q.Tolerance)
+			d := events.Define("ev", q, queries.Options{})
+			upper := lower.Add(q.Tolerance)
+			run := windows.Load().Begin(key, &d, upper, upper)
+			Expect(run).NotTo(BeNil())
+			Expect(windows.Load().Finish(run, events.Discard{}, 0, selfmetrics.NewStats())).To(BeTrue())
 		}
 		h.advance(func() bool { return plans() == 1 })
 		succeed(ev)
@@ -142,14 +152,17 @@ var _ = Describe("Event planning", func() {
 		h.reload()
 		h.advance(func() bool { return plans() == 2 })
 		Expect(h.logged("configuration applied")).To(Equal(2))
-		Expect(state(ev).Lower).To(Equal(lower))
-		Expect(state(ev).First()).To(BeFalse())
+		s, ok := state(ev)
+		Expect(ok).To(BeTrue())
+		Expect(s.Lower).To(Equal(lower))
+		Expect(s.First()).To(BeFalse())
 
 		n := 2
 		for _, change := range []func(*sources.EventQuery){
 			func(q *sources.EventQuery) { q.Query += " AND true" },
 			func(q *sources.EventQuery) { q.Tolerance = 6 * time.Second },
 			func(q *sources.EventQuery) { q.Interval = time.Minute },
+			func(q *sources.EventQuery) { q.Name = "renamed" },
 		} {
 			prev := ev
 			change(&ev)
@@ -157,16 +170,20 @@ var _ = Describe("Event planning", func() {
 			h.reload()
 			n++
 			h.advance(func() bool { return plans() == n })
-			Expect(state(prev)).To(BeNil())
+			_, planned := state(prev)
+			Expect(planned).To(BeFalse())
 			succeed(ev)
 		}
 
 		By("a job dropped on a replica and added again on a primary")
 		standby.Store(true)
 		h.advance(func() bool { return plans() == n+1 })
-		Expect(state(ev)).To(BeNil())
+		_, planned := state(ev)
+		Expect(planned).To(BeFalse())
 		standby.Store(false)
 		h.advance(func() bool { return plans() == n+2 })
-		Expect(state(ev).First()).To(BeTrue())
+		s, ok = state(ev)
+		Expect(ok).To(BeTrue())
+		Expect(s.First()).To(BeTrue())
 	})
 })

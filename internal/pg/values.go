@@ -115,3 +115,17 @@ func scanValue[T any, P interface {
 	}
 	return v, nil
 }
+
+// EventResultFormats asks for binary results of the types an event body keeps as booleans, numbers,
+// bytes or times; every other type, arrays included, comes in PostgreSQL's text form.
+var EventResultFormats = pgx.QueryResultFormatsByOID{
+	pgtype.BoolOID:        1,
+	pgtype.ByteaOID:       1,
+	pgtype.Float4OID:      1,
+	pgtype.Float8OID:      1,
+	pgtype.Int2OID:        1,
+	pgtype.Int4OID:        1,
+	pgtype.Int8OID:        1,
+	pgtype.OIDOID:         1,
+	pgtype.TimestamptzOID: 1,
+}

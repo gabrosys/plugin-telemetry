@@ -23,6 +23,7 @@ import (
 	"k8s.io/utils/clock"
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/latch"
@@ -104,6 +105,12 @@ func newPoolSpec(s settings.Settings) poolSpec {
 	return poolSpec{postgres: s.Postgres, maxBackoff: s.PlanInterval}
 }
 
+// eventSink is where event runs put their records, and the limits they run under.
+type eventSink struct {
+	queue  events.Queue
+	limits settings.EventLimits
+}
+
 // loopRun is a running export loop.
 type loopRun struct {
 	cancel context.CancelFunc
@@ -127,11 +134,14 @@ type engine struct {
 	sched  *scheduler.Scheduler
 	plan   *replanner
 	errs   errorLog
+	// eventErrs is errs for event queries, whose keys are apart from the metric queries'.
+	eventErrs errorLog
 
 	up      atomic.Int64                  // 1 or 0 after the last facts round, -1 before the first
 	cluster atomic.Pointer[string]        // the cluster label of upMetric; nil before a valid configuration
 	facts   atomic.Pointer[builtin.Facts] // from the newest facts round; nil after a failed one
 	files   atomic.Pointer[[]string]      // what the watch covers besides the settings
+	events  atomic.Pointer[eventSink]     // nil without events in the settings in force
 	changed chan struct{}                 // the watch saw a change
 	early   chan struct{}                 // a run lost its connection
 
@@ -189,7 +199,7 @@ func newEngine(ctx context.Context, o Options, gather func(context.Context, sett
 	}
 
 	e.sched = scheduler.New(e.clk, e.newRand(), e.runJob, e.skipped)
-	e.plan = newReplanner(o.Config, e.stats, e.store, &e.errs, e.sched.Update)
+	e.plan = newReplanner(o.Config, e.stats, e.store, &e.errs, &e.eventErrs, e.sched.Update)
 	return e, nil
 }
 
@@ -405,6 +415,7 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	// Nothing below fails.
 	cluster := s.Cluster
 	e.cluster.Store(&cluster)
+	e.setEvents(s.Events)
 	e.store.SetMaxSeriesTotal(s.Limits.MaxSeriesTotal)
 	newPool := e.runner == nil || e.runner.spec != newPoolSpec(s) || e.runner.limits != s.Limits
 	if newPool {
@@ -419,6 +430,15 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 		e.setFactsTimer(0)
 	}
 	return nil
+}
+
+// setEvents makes the event runs queue to a queue that drops their records when ev is set, and run no more otherwise.
+func (e *engine) setEvents(ev *settings.Events) {
+	if ev == nil {
+		e.events.Store(nil)
+		return
+	}
+	e.events.Store(&eventSink{queue: events.Discard{}, limits: ev.Limits})
 }
 
 // shutdownExporter shuts exp down within shutdownTimeout and logs a failure.
@@ -481,6 +501,7 @@ func (e *engine) teardown() {
 	stopTimer(&e.earlyTimer)
 	e.stopLoop()
 	e.cluster.Store(nil)
+	e.events.Store(nil)
 	e.up.Store(-1)
 	e.facts.Store(nil)
 	e.factsFailures = 0
@@ -534,6 +555,12 @@ func (e *engine) stopLoop() {
 func (e *engine) runJob(ctx context.Context, job planner.Job) {
 	r := e.currentRunner()
 	if r == nil {
+		return
+	}
+	if job.Event != nil {
+		if sink := e.events.Load(); sink != nil {
+			e.recordEvent(ctx, r.exec.RunEvent(ctx, job, &e.plan.windows, sink.limits), sink)
+		}
 		return
 	}
 	e.record(ctx, r.exec.Run(ctx, job))
@@ -599,8 +626,49 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 	})
 }
 
+// recordEvent counts the result of an event run that is still planned, moves its window past an ok or
+// capped run and hands that run's records to sink's queue.
+func (e *engine) recordEvent(ctx context.Context, res executor.Result, sink *eventSink) {
+	if ctx.Err() != nil {
+		return
+	}
+	job := res.Job
+	logger := log.FromContext(ctx).GetLogger()
+	e.plan.whileEventPlanned(job, func(sensitive bool) {
+		switch res.Outcome {
+		case selfmetrics.OutcomeOK, selfmetrics.OutcomeCapped:
+			e.plan.windows.Finish(res.Event, sink.queue, sink.limits.MaxOverlapHashes, e.stats)
+			e.eventErrs.Succeeded(logger, job.Query, job.Database)
+		case selfmetrics.OutcomeSkipped:
+			switch {
+			case errors.Is(res.Err, planner.ErrSuperuser):
+				e.requestFacts()
+			case errors.Is(res.Err, pg.ErrNoSlot):
+				e.eventErrs.Failed(logger, job.Query, job.Database, res.Outcome, res.Err, sensitive)
+			}
+		case selfmetrics.OutcomeError, selfmetrics.OutcomeTimeout, selfmetrics.OutcomeDenied:
+			if res.Err != nil {
+				e.eventErrs.Failed(logger, job.Query, job.Database, res.Outcome, res.Err, sensitive)
+			}
+		}
+		if res.ConnectionLost {
+			e.requestFacts()
+		}
+		e.stats.EventRun(job.Query, job.Database, res.Outcome, res.Started)
+	})
+}
+
 // skipped is the scheduler's SkipFunc. It only counts: the slow run it follows has just stored its result.
 func (e *engine) skipped(job planner.Job, missed int) {
+	if job.Event != nil {
+		e.plan.whileEventPlanned(job, func(bool) {
+			now := e.clk.Now()
+			for range missed {
+				e.stats.EventRun(job.Query, job.Database, selfmetrics.OutcomeSkipped, now)
+			}
+		})
+		return
+	}
 	e.plan.whilePlanned(job, func(bool) {
 		now := e.clk.Now()
 		for range missed {

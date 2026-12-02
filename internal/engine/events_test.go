@@ -3,12 +3,17 @@ package engine_test
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
+	"github.com/gabrosys/plugin-telemetry/internal/planner"
+	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 // kubeNames is a memConfig whose event sources carry the Kubernetes source's names, eventqueryset/<name>.
@@ -46,5 +51,23 @@ var _ = Describe("Event query sources", func() {
 		Expect(h.has("cnpg_otel_config_duplicate_queries_total", map[string]string{"source": "/mem/queries.yaml"}, 0)()).To(BeTrue())
 		Expect(h.logged(`"msg"="query source overrides earlier queries"`)).To(Equal(1))
 		Expect(h.loggedAll(`"msg"="query source overrides earlier queries"`, `"source"="eventqueryset/aa"`, `"queries"=["alpha"]`)).To(Equal(1))
+	})
+})
+
+var _ = Describe("Event runs", func() {
+	It("skipped event run", func(ctx SpecContext) {
+		d := events.Define("ev", sources.EventQuery{
+			Query: "SELECT $1::timestamptz AS ts WHERE $2::timestamptz IS NOT NULL", TimestampColumn: "ts",
+			Interval: time.Second, Tolerance: 2 * time.Second,
+		}, queries.Options{})
+		// The run waits its interval for a slot.
+		job := planner.Job{Query: "ev", Database: "app", Interval: 100 * time.Millisecond, Fingerprint: d.Fingerprint, Def: &d.Definition, Event: &d}
+		upper := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+		before, after, skipped, err := engine.SkippedEventRun(ctx, job, upper)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(before.Lower).To(Equal(upper.Add(-2 * time.Second)))
+		Expect(after).To(Equal(before))
+		Expect(skipped).To(Equal(int64(1)))
 	})
 })

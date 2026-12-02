@@ -94,6 +94,12 @@ type Stats struct {
 	hash       string
 	configSet  bool
 
+	eventRuns        map[runKey]int64
+	eventLastSuccess map[queryDB]float64
+	eventRecords     map[queryDB]int64
+	eventDropped     map[dropKey]int64
+	eventUnkept      map[queryDB]int64
+
 	exports       map[Outcome]int64
 	exported      map[pointKey]int64
 	lastExportOK  float64
@@ -114,7 +120,13 @@ func NewStats() *Stats {
 		dups:        map[string]int64{},
 		checks:      map[string]bool{},
 		exports:     map[Outcome]int64{},
-		exported:    map[pointKey]int64{},
+
+		eventRuns:        map[runKey]int64{},
+		eventLastSuccess: map[queryDB]float64{},
+		eventRecords:     map[queryDB]int64{},
+		eventDropped:     map[dropKey]int64{},
+		eventUnkept:      map[queryDB]int64{},
+		exported:         map[pointKey]int64{},
 	}
 }
 
@@ -261,6 +273,49 @@ func (s *Stats) Retain(keep map[QueryDatabase]bool) {
 	maps.DeleteFunc(s.interval, func(query string, _ float64) bool { return !planned[query] })
 }
 
+// EventRun records one run of an event query; outcome ok also moves its last success time to at.
+func (s *Stats) EventRun(query, database string, o Outcome, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventRuns[runKey{query, database, o}]++
+	if o == OutcomeOK {
+		s.eventLastSuccess[queryDB{query, database}] = timestamp(at)
+	}
+}
+
+// EventRecords adds n to the records an event query put in the queue.
+func (s *Stats) EventRecords(query, database string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventRecords[queryDB{query, database}] += int64(n)
+}
+
+// EventDropped adds n to the rows or records of an event query dropped for a reason.
+func (s *Stats) EventDropped(query, database, reason string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventDropped[dropKey{query, database, reason}] += int64(n)
+}
+
+// EventOverlapUnkept adds n to the overlap rows of an event query whose hashes were not kept.
+func (s *Stats) EventOverlapUnkept(query, database string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventUnkept[queryDB{query, database}] += int64(n)
+}
+
+// RetainEvents drops the series of every event query and database not in keep.
+func (s *Stats) RetainEvents(keep map[QueryDatabase]bool) {
+	gone := func(query, database string) bool { return !keep[QueryDatabase{query, database}] }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.eventRuns, func(k runKey, _ int64) bool { return gone(k.query, k.database) })
+	maps.DeleteFunc(s.eventLastSuccess, func(k queryDB, _ float64) bool { return gone(k.query, k.database) })
+	maps.DeleteFunc(s.eventRecords, func(k queryDB, _ int64) bool { return gone(k.query, k.database) })
+	maps.DeleteFunc(s.eventDropped, func(k dropKey, _ int64) bool { return gone(k.query, k.database) })
+	maps.DeleteFunc(s.eventUnkept, func(k queryDB, _ int64) bool { return gone(k.query, k.database) })
+}
+
 // RetainSources drops the load and duplicate series of every source not in keep.
 func (s *Stats) RetainSources(keep map[string]bool) {
 	s.mu.Lock()
@@ -344,6 +399,32 @@ func (s *Stats) points(name string) ([]point, bool) {
 				attribute.String("query", k.query), attribute.String("database", k.database),
 				attribute.String("reason", k.reason),
 			}})
+		}
+	case "cnpg_otel_event_runs_total":
+		for k, v := range s.eventRuns {
+			out = append(out, point{float64(v), []attribute.KeyValue{
+				attribute.String("query", k.query), attribute.String("database", k.database),
+				attribute.String("outcome", string(k.outcome)),
+			}})
+		}
+	case "cnpg_otel_event_last_success_timestamp_seconds":
+		for k, v := range s.eventLastSuccess {
+			out = append(out, point{v, qd(k)})
+		}
+	case "cnpg_otel_event_records_total":
+		for k, v := range s.eventRecords {
+			out = append(out, point{float64(v), qd(k)})
+		}
+	case "cnpg_otel_event_records_dropped_total":
+		for k, v := range s.eventDropped {
+			out = append(out, point{float64(v), []attribute.KeyValue{
+				attribute.String("query", k.query), attribute.String("database", k.database),
+				attribute.String("reason", k.reason),
+			}})
+		}
+	case "cnpg_otel_event_overlap_unkept_total":
+		for k, v := range s.eventUnkept {
+			out = append(out, point{float64(v), qd(k)})
 		}
 	case "cnpg_otel_series":
 		if s.seriesSet {

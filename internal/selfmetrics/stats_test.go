@@ -85,6 +85,10 @@ var _ = Describe("Stats", func() {
 		export.ErrorType = "timeout"
 		stats.Export(context.Background(), export)
 		stats.Collection(true, time.Second)
+		stats.EventRun("ev", "app", selfmetrics.OutcomeOK, at)
+		stats.EventRecords("ev", "app", 2)
+		stats.EventDropped("ev", "app", "duplicate", 1)
+		stats.EventOverlapUnkept("ev", "app", 3)
 
 		got := collect()
 		optional := []string{"error.type", "http.response.status_code"}

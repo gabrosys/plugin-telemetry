@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -187,6 +188,11 @@ func RecordFailureBetweenSuccesses(ctx context.Context, failed executor.Result) 
 
 // queryRuns returns cnpg_otel_query_runs_total for job with outcome, from one collection of e.
 func queryRuns(ctx context.Context, e *engine, job planner.Job, outcome selfmetrics.Outcome) (int64, error) {
+	return runs(ctx, e, "cnpg_otel_query_runs_total", job, outcome)
+}
+
+// runs returns the counter name of runs for job with outcome, from one collection of e.
+func runs(ctx context.Context, e *engine, name string, job planner.Job, outcome selfmetrics.Outcome) (int64, error) {
 	var rm metricdata.ResourceMetrics
 	if err := e.reader.Collect(ctx, &rm); err != nil {
 		return 0, err
@@ -196,7 +202,7 @@ func queryRuns(ctx context.Context, e *engine, job planner.Job, outcome selfmetr
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			sum, ok := m.Data.(metricdata.Sum[int64])
-			if m.Name != "cnpg_otel_query_runs_total" || !ok {
+			if m.Name != name || !ok {
 				continue
 			}
 			for _, dp := range sum.DataPoints {
@@ -365,4 +371,97 @@ func SetNewExporter(f func(context.Context, settings.Exporter, sources.ReadFile)
 	prev := newExporter
 	newExporter = f
 	return func() { newExporter = prev }
+}
+
+// SkippedEventRun plans the event job job, finishes a run of it that read up to upper and runs it once more
+// while a connect that never completes holds the pool's only slot. It returns the job's window state before
+// and after that run and the event runs counted skipped.
+func SkippedEventRun(ctx context.Context, job planner.Job, upper time.Time) (before, after events.State, skipped int64, err error) {
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return before, after, 0, err
+	}
+	var (
+		mu       sync.Mutex // guards conns
+		conns    []net.Conn // accepted and never answered
+		accepted = make(chan struct{}, 1)
+		done     = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	defer func() {
+		err = errors.Join(err, lis.Close())
+		<-done
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			err = errors.Join(err, c.Close())
+		}
+	}()
+
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return before, after, 0, err
+	}
+	addr, ok := lis.Addr().(*net.TCPAddr)
+	if !ok {
+		return before, after, 0, fmt.Errorf("listener address %v is not TCP", lis.Addr())
+	}
+	ev := settings.DefaultEvents()
+	s := settings.Settings{
+		Postgres:     settings.Postgres{Host: "127.0.0.1", Port: addr.AddrPort().Port(), User: "u", Database: job.Database, MaxConnections: 1},
+		Limits:       settings.Limits{QueryTimeout: time.Second, LockTimeout: time.Second},
+		PlanInterval: time.Minute,
+		Events:       &ev,
+	}
+	e.swapPool(ctx, s)
+	defer e.teardown()
+	e.setEvents(s.Events)
+	e.plan.setPlanned(planner.Plan{}, planner.Plan{Jobs: []planner.Job{job}})
+	key := events.Key{Query: job.Query, Database: job.Database}
+	run := e.plan.windows.Begin(key, job.Event, upper, upper)
+	if run == nil {
+		return before, after, 0, errors.New("the event job is not planned")
+	}
+	e.plan.windows.Finish(run, events.Discard{}, 0, e.stats)
+	before, _ = e.plan.windows.Get(key, job.Fingerprint)
+
+	holdCtx, release := context.WithCancel(ctx)
+	held := make(chan error, 1)
+	go func() {
+		_, free, err := e.runner.pool.AcquireNow(holdCtx, job.Database)
+		if err == nil {
+			free()
+		}
+		held <- err
+	}()
+	select {
+	case <-accepted:
+	case <-ctx.Done():
+		release()
+		return before, after, 0, errors.Join(ctx.Err(), <-held)
+	}
+	e.runJob(ctx, job)
+	release()
+	if err := <-held; err == nil {
+		return before, after, 0, errors.New("the held connect succeeded")
+	}
+
+	after, _ = e.plan.windows.Get(key, job.Fingerprint)
+	skipped, err = runs(ctx, e, "cnpg_otel_event_runs_total", job, selfmetrics.OutcomeSkipped)
+	return before, after, skipped, errors.Join(err, e.mp.Shutdown(ctx))
 }

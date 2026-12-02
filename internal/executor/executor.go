@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"k8s.io/utils/clock"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
@@ -33,6 +34,9 @@ const (
 	sqlstateQueryCanceled = "57014"
 	sqlstateLockNotAvail  = "55P03"
 	sqlstateInsufficient  = "42501"
+
+	// nowSQL reads the upper bound of an event run's window.
+	nowSQL = "SELECT now()"
 )
 
 // Result is the outcome of one Run.
@@ -40,6 +44,7 @@ type Result struct {
 	Job     planner.Job
 	Outcome selfmetrics.Outcome // ok, error, timeout, capped, denied, skipped
 	Samples []queries.Sample    // nil unless ok
+	Event   *events.Run         // an event run that read its window, ok or capped; nil otherwise
 	WouldBe int                 // capped: series counted before giving up
 	Dropped map[queries.DropReason]int
 	Err     error
@@ -85,8 +90,24 @@ func Classify(err error) selfmetrics.Outcome {
 	return selfmetrics.OutcomeError
 }
 
+// collectFunc reads the result of job's query in tx into res and reports whether a cap stopped it.
+type collectFunc func(ctx context.Context, tx pgx.Tx, job planner.Job, res *Result) (capped bool, err error)
+
 // Run executes job and never panics; a panic becomes an error result.
-func (e *Executor) Run(ctx context.Context, job planner.Job) (res Result) {
+func (e *Executor) Run(ctx context.Context, job planner.Job) Result {
+	return e.execute(ctx, job, "query", e.collect)
+}
+
+// RunEvent executes the event job job, whose window w holds, under the limits l, and never panics; a
+// panic becomes an error result. The window of an ok or capped run is in Result.Event, for Windows.Finish.
+func (e *Executor) RunEvent(ctx context.Context, job planner.Job, w *events.Windows, l settings.EventLimits) Result {
+	return e.execute(ctx, job, "event query", func(ctx context.Context, tx pgx.Tx, job planner.Job, res *Result) (bool, error) {
+		return e.collectEvents(ctx, tx, job, res, w, l)
+	})
+}
+
+// execute runs job with collect, the kind of query named for the panic site.
+func (e *Executor) execute(ctx context.Context, job planner.Job, kind string, collect collectFunc) (res Result) {
 	res = Result{Job: job, Started: e.clk.Now(), Dropped: map[queries.DropReason]int{}}
 	defer func() { res.Duration = e.clk.Since(res.Started) }()
 
@@ -94,11 +115,11 @@ func (e *Executor) Run(ctx context.Context, job planner.Job) (res Result) {
 		pastDeadline bool
 		err          error
 	)
-	site := "query " + job.Query + " on " + job.Database
-	if safe.Call(log.FromContext(ctx).GetLogger(), site, func() { pastDeadline, err = e.run(ctx, job, &res) }) {
+	site := kind + " " + job.Query + " on " + job.Database
+	if safe.Call(log.FromContext(ctx).GetLogger(), site, func() { pastDeadline, err = e.run(ctx, job, &res, collect) }) {
 		res.Outcome = selfmetrics.OutcomeError
 		res.Err = fmt.Errorf("panic in %s", site)
-		res.Samples = nil
+		res.Samples, res.Event = nil, nil
 		return res
 	}
 	if err != nil {
@@ -107,7 +128,7 @@ func (e *Executor) Run(ctx context.Context, job planner.Job) (res Result) {
 			res.Outcome = selfmetrics.OutcomeTimeout
 		}
 		res.Err = err
-		res.Samples = nil
+		res.Samples, res.Event = nil, nil
 		res.WouldBe = 0
 	}
 	return res
@@ -119,7 +140,7 @@ func RunTimeout(l settings.Limits) time.Duration { return l.QueryTimeout + deadl
 // run waits for a pool slot for at most the job's interval (the query timeout without one), then runs the job
 // under a deadline that starts when the run has its connection. pastDeadline reports that this deadline had
 // passed when run returned.
-func (e *Executor) run(ctx context.Context, job planner.Job, res *Result) (pastDeadline bool, err error) {
+func (e *Executor) run(ctx context.Context, job planner.Job, res *Result, collect collectFunc) (pastDeadline bool, err error) {
 	maxWait := job.Interval
 	if maxWait <= 0 {
 		maxWait = e.limits.QueryTimeout
@@ -138,7 +159,7 @@ func (e *Executor) run(ctx context.Context, job planner.Job, res *Result) (pastD
 	defer cancel()
 	defer release()
 
-	err = e.inTransaction(rctx, conn, job, res)
+	err = e.inTransaction(rctx, conn, job, res, collect)
 	res.ConnectionLost = conn.IsClosed() || (err != nil && connectionFailed(conn, err))
 	return errors.Is(rctx.Err(), context.DeadlineExceeded), err
 }
@@ -146,7 +167,7 @@ func (e *Executor) run(ctx context.Context, job planner.Job, res *Result) (pastD
 // inTransaction runs the predicate and the query in one read-only transaction and commits it. The
 // transaction runs under the pool's guard unless the query reads the settings; such a query is bounded
 // by the cancel request the connection sends at the run deadline.
-func (e *Executor) inTransaction(ctx context.Context, conn *pgx.Conn, job planner.Job, res *Result) (err error) {
+func (e *Executor) inTransaction(ctx context.Context, conn *pgx.Conn, job planner.Job, res *Result, collect collectFunc) (err error) {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -189,7 +210,7 @@ func (e *Executor) inTransaction(ctx context.Context, conn *pgx.Conn, job planne
 		}
 	}
 
-	capped, err := e.collect(ctx, tx, job, res)
+	capped, err := collect(ctx, tx, job, res)
 	if err != nil {
 		return err
 	}
@@ -334,6 +355,51 @@ func (e *Executor) collect(ctx context.Context, tx pgx.Tx, job planner.Job, res 
 		res.WouldBe = series
 		return true, nil
 	}
+	return false, nil
+}
+
+// collectEvents reads the window of the event job job, from w, into res.Event under the limits l: upper is
+// the server's now(), bound as $2 with lower as $1. A cap cancels the statement and keeps the rows read.
+func (e *Executor) collectEvents(ctx context.Context, tx pgx.Tx, job planner.Job, res *Result, w *events.Windows, l settings.EventLimits) (capped bool, err error) {
+	var upper time.Time
+	if err := tx.QueryRow(ctx, nowSQL).Scan(&upper); err != nil {
+		return false, fmt.Errorf("read the server time: %w", err)
+	}
+	run := w.Begin(events.Key{Query: job.Query, Database: job.Database}, job.Event, upper, res.Started)
+	if run == nil {
+		return false, events.ErrNotPlanned
+	}
+	rows, err := tx.Query(ctx, job.Event.SQL, pg.EventResultFormats, run.Lower, run.Upper)
+	if err != nil {
+		return false, fmt.Errorf("run event query: %w", err)
+	}
+	defer rows.Close()
+
+	typeMap := tx.Conn().TypeMap()
+	read := 0
+	for rows.Next() {
+		if read == 0 {
+			if err := run.Columns(typeMap, rows.FieldDescriptions(), l); err != nil {
+				e.stopStatement(ctx, tx, job, "send the cancel request at a column error")
+				return false, fmt.Errorf("event query %s: %w", job.Query, err)
+			}
+		}
+		read++
+		if !run.Row(rows.RawValues()) {
+			e.stopStatement(ctx, tx, job, "send the cancel request at the event cap")
+			res.Event = run
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("read rows: %w", err)
+	}
+	if read == 0 {
+		if err := run.Columns(typeMap, rows.FieldDescriptions(), l); err != nil {
+			return false, fmt.Errorf("event query %s: %w", job.Query, err)
+		}
+	}
+	res.Event = run
 	return false, nil
 }
 

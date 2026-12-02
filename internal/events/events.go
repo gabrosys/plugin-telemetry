@@ -1,4 +1,4 @@
-// Package events defines event queries and holds the window state of their runs.
+// Package events defines event queries, holds the window state of their runs and turns their rows into records.
 package events
 
 import (
@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel/log"
+
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 // Definition is an event query ready to plan. The embedded Definition carries the fields a metric query
-// plans and runs with; its Fingerprint covers what changes the window instead.
+// plans and runs with; its Fingerprint covers every field of the event query instead.
 type Definition struct {
 	queries.Definition
 	EventName       string
@@ -36,7 +38,39 @@ func Define(key string, q sources.EventQuery, opts queries.Options) Definition {
 	if q.Name != "" {
 		d.EventName = q.Name
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %d %d", q.Query, q.TimestampColumn, q.Interval, q.Tolerance))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%#v", q))
 	d.Fingerprint = hex.EncodeToString(sum[:])
 	return d
 }
+
+// Record is one event ready to queue.
+type Record struct {
+	Record   log.Record
+	Query    string
+	Database string
+	Size     int // the length of the body's JSON encoding
+}
+
+// Queue takes the records of a run.
+type Queue interface {
+	// Enqueue adds every record or none, and reports whether it added them.
+	Enqueue(records []Record) bool
+}
+
+// Discard is a Queue that takes every record and drops it.
+type Discard struct{}
+
+// Enqueue drops records and reports true.
+func (Discard) Enqueue([]Record) bool { return true }
+
+// DropReason is why a row or a record was dropped.
+type DropReason string
+
+// Reasons a run drops a row or a record.
+const (
+	DropOutsideWindow DropReason = "outside_window"
+	DropConversion    DropReason = "conversion"
+	DropDuplicate     DropReason = "duplicate"
+	DropTooLarge      DropReason = "too_large"
+	DropQueueFull     DropReason = "queue_full"
+)

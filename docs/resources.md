@@ -200,7 +200,7 @@ The spec `test/e2e/resilience/shutdown_test.go` deletes the Pod of a one-instanc
 
 Each command needs the kind cluster of its CNPG version (`KIND_CLUSTER=plugin-telemetry-v1-30-1`). Durations are from the runs above and count the specs alone. The current measurements ran as a single `make measure CNPG_VERSION=v1.30.1`, spec after spec on one kind cluster, with no other test on the host.
 
-The `e2e` workflow runs `make measure` by hand: choose the suite `measure`, optionally set `focus` to an `E2E_FOCUS` regex, and download the `bin/measure` JSON files from the run's artifacts.
+The `e2e` workflow runs `make measure` by hand: choose the suite `measure`, optionally set `focus` to an `E2E_FOCUS` regex, and download the `bin/measure` JSON files from the run's artifacts. `focus='full event queue'` runs only the two event specs.
 
 | Measurement | Command | Duration |
 |---|---|---|

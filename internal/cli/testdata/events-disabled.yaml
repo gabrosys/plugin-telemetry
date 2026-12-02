@@ -1,0 +1,6 @@
+audit:
+  query: SELECT now() AS ts
+  timestampColumn: ts
+  interval: 1m
+  tolerance: 5s
+  runonserver: not a range

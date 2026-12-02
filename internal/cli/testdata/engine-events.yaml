@@ -1,0 +1,9 @@
+cluster: demo
+exporter:
+  endpoint: http://127.0.0.1:4318/v1/metrics
+events:
+  sources:
+    - events-disabled.yaml
+    - events-invalid.yaml
+    - events-absent.yaml
+  endpoint: http://127.0.0.1:4318/v1/logs

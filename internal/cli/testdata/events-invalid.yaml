@@ -1,0 +1,5 @@
+slow:
+  query: SELECT now() AS ts
+  timestampColumn: ts
+  interval: 999ms
+  tolerance: 0s

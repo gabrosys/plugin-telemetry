@@ -35,6 +35,17 @@ var _ = Describe("instance command", func() {
 	})
 })
 
+var _ = Describe("instance validate with event sources", func() {
+	It("reports invalid, missing and disabled event queries as it does metric ones", func() {
+		out, err := execute(context.Background(), "instance", "validate", "--config", testdata("engine-events.yaml"))
+		Expect(err).To(MatchError("the configuration has 1 error(s)"))
+		invalid := testdata("events-invalid.yaml")
+		Expect(out).To(ContainSubstring("error " + invalid + " -: load " + invalid + ": invalid event queries: slow.interval: must be at least 1s, got 999ms\n"))
+		Expect(out).To(ContainSubstring("warning " + testdata("events-absent.yaml") + " -: "))
+		Expect(out).To(ContainSubstring("warning " + testdata("events-disabled.yaml") + ` audit: disabled: invalid runonserver "not a range"`))
+	})
+})
+
 var _ = Describe("instance preflight command", func() {
 	It("prints one JSON line with the postgres and kube parts when neither can be reached", func() {
 		GinkgoT().Setenv("KUBERNETES_SERVICE_HOST", "")

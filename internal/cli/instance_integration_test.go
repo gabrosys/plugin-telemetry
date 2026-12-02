@@ -42,6 +42,28 @@ var _ = Describe("instance test and print-config against PostgreSQL", Ordered, f
         usage: GAUGE
         description: A probe.
 `), 0o600)).To(Succeed())
+		Expect(server.Exec(ctx, `CREATE TABLE cli_events (ts timestamptz, msg text);
+GRANT SELECT ON cli_events TO `+pgtest.MonitorUser+`;
+INSERT INTO cli_events VALUES (now() - interval '10 seconds', 'in'), (now() - interval '1 hour', 'old'), (now() + interval '1 hour', 'future')`)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "events.yaml"), []byte(`recent:
+  query: SELECT ts, msg FROM cli_events WHERE ts >= $1 AND ts < $2 ORDER BY ts
+  timestampColumn: ts
+  interval: 1m
+  tolerance: 5s
+  name: cli.recent
+old_server:
+  query: SELECT now() AS ts
+  timestampColumn: ts
+  interval: 1m
+  tolerance: 0s
+  runonserver: "<10.0.0"
+no_database:
+  query: SELECT now() AS ts
+  timestampColumn: ts
+  interval: 1m
+  tolerance: 0s
+  target_databases: ["no_such_*"]
+`), 0o600)).To(Succeed())
 		config = filepath.Join(dir, "engine.yaml")
 		Expect(os.WriteFile(config, fmt.Appendf(nil, `cluster: it
 postgres:
@@ -53,6 +75,10 @@ sources:
   - extra.yaml
 exporter:
   endpoint: http://127.0.0.1:4318/v1/metrics
+events:
+  sources:
+    - events.yaml
+  endpoint: http://127.0.0.1:4318/v1/logs
 `, server.Host, server.Port, pgtest.MonitorUser, server.MonitorConfig(dir).PasswordFile), 0o600)).To(Succeed())
 	}, NodeTimeout(5*time.Minute))
 
@@ -71,6 +97,32 @@ exporter:
 		Expect(series).To(ContainElement(HavePrefix(`cnpg_collector_lo_pages{datname="postgres"} `)))
 		Expect(out).To(ContainSubstring("# skipped"))
 		Expect(out).To(ContainSubstring("# errors"))
+	}, NodeTimeout(time.Minute))
+
+	It("runs each event query once as a first run and prints its records", func(ctx SpecContext) {
+		out, err := execute(ctx, "instance", "test", "--config", config)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, rest, found := strings.Cut(out, "# events\n")
+		Expect(found).To(BeTrue(), out)
+		records, _, _ := strings.Cut(rest, "#")
+		Expect(strings.Split(strings.TrimSuffix(records, "\n"), "\n")).To(ConsistOf(
+			MatchRegexp(`^cli\.recent\{db\.namespace="postgres"\} \d{4}-\d\d-\d\dT[0-9:.]+Z \{"msg":"in","ts":"[^"]+Z"\}$`)))
+		Expect(out).To(ContainSubstring("event old_server: runonserver\n"))
+		Expect(out).To(ContainSubstring("event no_database: no matching database\n"))
+		_, errs, _ := strings.Cut(out, "# errors\n")
+		Expect(errs).To(BeEmpty())
+	}, NodeTimeout(time.Minute))
+
+	It("lists the event queries with their planned databases and skip reasons", func(ctx SpecContext) {
+		out, err := execute(ctx, "instance", "print-config", "--config", config)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("ok " + filepath.Join(filepath.Dir(config), "events.yaml") + "\n"))
+		_, plan, found := strings.Cut(out, "# event plan\n")
+		Expect(found).To(BeTrue(), out)
+		Expect(plan).To(Equal("job recent postgres group= interval=1m0s\n" +
+			"skipped no_database: no matching database\n" +
+			"skipped old_server: runonserver\n"))
 	}, NodeTimeout(time.Minute))
 
 	It("prints the plan from live facts", func(ctx SpecContext) {

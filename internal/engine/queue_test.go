@@ -125,11 +125,12 @@ var _ = Describe("The event queue's memory", Serial, func() {
 			}
 			n += len(recs)
 		}
-		growth := int(heapAlloc() - before)
+		growth := int64(heapAlloc()) - int64(before)
 		runtime.KeepAlive(q)
 		GinkgoWriter.Printf("%d records, %d accounted bytes, %d heap bytes\n", n, accounted, growth)
 		Expect(n).To(BeNumerically(">", 0))
 		Expect(accounted).To(BeNumerically("<=", maxQueued))
+		Expect(growth).To(BeNumerically(">", 0))
 		Expect(growth).To(BeNumerically("<=", accounted))
 	},
 		Entry("2 small columns", []column{intColumn("id"), tsColumn()}, 100),

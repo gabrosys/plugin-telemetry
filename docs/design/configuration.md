@@ -12,7 +12,7 @@ Sources load in the order CNPG core uses, with later duplicate keys overwriting 
 Rules:
 
 - `metrics.useClusterMonitoring: false` skips sources 2 and 3.
-- `EventQuerySet` objects are a separate list with their own keys, loaded in `events.querySets` order ([events.md](events.md#configuration)). No CNPG source produces an event query.
+- `EventQuerySet` objects are a separate list with their own keys, loaded in `spec.events.querySets` order ([events.md](events.md#configuration)). No CNPG source produces an event query.
 - A missing object or key logs a warning and is skipped, as in core.
 - A duplicate key logs a warning and increments a self-metric.
 - The other five built-in queries, behind the WAL and synchronous replica built-ins ([engine.md](engine.md#built-in-cnpg_collector_-metrics)), are keyed `builtin/collector_pg_wal`, `builtin/collector_pg_wal_archive_status`, `builtin/collector_pg_stat_wal`, `builtin/collector_pg_stat_wal_17` and `builtin/collector_sync_replicas` (`internal/queries/builtin.go:3-13`). CNPG computes those metrics in Go code that no ConfigMap key can override, so a user query keyed `collector_pg_wal`, say, runs beside the built-in and both export, as in CNPG. A source that uses a `builtin/` key on purpose replaces that built-in, with the warning and the count of any other duplicate key.

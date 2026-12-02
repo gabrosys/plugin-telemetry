@@ -443,7 +443,7 @@ The sidecar reports these metrics with its other self-metrics ([events.md](desig
 - `cnpg_otel_event_last_success_timestamp_seconds` per query and database. A table with no new rows sends no records, so watch this metric, not the export heartbeat, to find a query that has stopped.
 - `cnpg_otel_event_records_total`: records put in the queue.
 - `cnpg_otel_event_records_dropped_total` by `reason` (table below).
-- `cnpg_otel_event_queue_bytes`: the bytes waiting for export, at most `limits.maxQueuedBytes`.
+- `cnpg_otel_event_queue_bytes`: the bytes waiting for export, at most `limits.maxQueuedBytes`. After a reload lowers that limit, the records already queued stay until an export sends or drops them.
 - `cnpg_otel_event_overlap_unkept_total`: overlap rows whose hash wasn't kept because `maxOverlapHashes` was reached. Those rows can arrive twice.
 - `otel.sdk.exporter.log.exported`: records the collector accepted, or rejected with `error.type`.
 - `cnpg_otel_last_event_export_success_timestamp_seconds`: the time of the last export with at least one accepted record.
@@ -455,7 +455,7 @@ The sidecar reports these metrics with its other self-metrics ([events.md](desig
 | `duplicate` | The row's hash is in the overlap set | Nothing. The overlap reads these rows twice |
 | `too_large` | The record is larger than `limits.maxRecordBytes` (64 KiB by default) | Select less, or raise the limit, up to `maxBytesPerRun` |
 | `queue_full` | The run's records don't fit in the queue, so the whole run is dropped | Check that exports work, then raise `limits.maxQueuedBytes` if needed |
-| `export` | An export failed with a permanent error, or the collector rejected the records | Read `otel.sdk.exporter.log.exported` and the sidecar's log |
+| `export` | An export failed with a permanent error | Read `otel.sdk.exporter.log.exported` and the sidecar's log. Records the collector rejected count only in `otel.sdk.exporter.log.exported{error.type="rejected"}` |
 
 The memory that events hold is at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the overlap hashes. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
 

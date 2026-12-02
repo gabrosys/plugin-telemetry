@@ -13,7 +13,7 @@ For each Cluster that enables the plugin, the plugin writes four objects in the 
 
 Each carries the labels `app.kubernetes.io/managed-by: plugin-telemetry` and `telemetry.gabrosys.github.io/cluster: <cluster>`, and an owner reference to the Cluster (`internal/identity/identity.go` `Desired`, `internal/metadata/metadata.go` `ServiceAccountName`, `TokenSecretName`). Deleting the Cluster deletes them. The plugin also deletes them when the Cluster no longer enables it or sets an invalid `auth`, except a token Secret that is in the way (`internal/identity/ensure.go` `Ensurer.Remove`).
 
-The Role grants `get`, `list` and `watch` on named objects only: the Cluster, the TelemetryExporter, the MetricQuerySets, and the ConfigMaps and Secrets the exporter and the Cluster refer to (`internal/identity/identity.go` `rules`, `internal/clusterconfig/refs.go` `References`). A kind with no names gets no rule, so the Role never grants a whole kind.
+The Role grants `get`, `list` and `watch` on named objects only: the Cluster, the TelemetryExporter, the MetricQuerySets and EventQuerySets it lists, and the ConfigMaps and Secrets the exporter and the Cluster refer to (`internal/identity/identity.go` `rules`, `internal/clusterconfig/refs.go` `References`). A kind with no names gets no rule, so the Role never grants a whole kind.
 
 How the plugin writes them:
 
@@ -44,7 +44,7 @@ The plugin runs as ServiceAccount `plugin-telemetry` in `cnpg-system`, the Cloud
 | API group | Resources | Verbs |
 |---|---|---|
 | `postgresql.cnpg.io` | `clusters` | get, list, watch |
-| `telemetry.gabrosys.github.io` | `telemetryexporters`, `metricquerysets` | get, list, watch |
+| `telemetry.gabrosys.github.io` | `telemetryexporters`, `metricquerysets`, `eventquerysets` | get, list, watch |
 | core | `configmaps` | get, list, watch |
 | core | `secrets` | get, list, watch, create, patch, delete |
 | core | `serviceaccounts` | get, list, watch, create, patch, delete |
@@ -99,6 +99,14 @@ The plugin accepts any certificate that `plugin-telemetry-ca` signs as a client 
 The plugin grants each sidecar read access to every Secret and ConfigMap that the exporter names: the headers Secret, the TLS CA, the client certificate, and the `envFrom` ConfigMap and Secret (`internal/clusterconfig/refs.go` `References`). The sidecar sends the headers to the endpoint that the exporter sets. Whoever may create or change a TelemetryExporter can therefore make the sidecar read those Secrets in the exporter's namespace and send the headers to an endpoint they choose. Grant that right only to those who may read those Secrets.
 
 Whoever may write a Cluster chooses Secrets as well. The plugin parameter `passwordSecret` and `spec.monitoring.customQueriesSecret` also go into the Role, so the sidecar may read them (`internal/clusterconfig/refs.go` `References`). The sidecar reads the first as the Postgres password and the second as query definitions. Grant the right to write Clusters only to those who may read those Secrets.
+
+## What event queries send
+
+An `EventQuerySet` holds SQL that the sidecar runs as its monitoring role, in a read-only transaction. Every column the SQL selects goes into the body of an event that the sidecar sends to the exporter's endpoint. The plugin filters no column. So whoever writes an `EventQuerySet` that a TelemetryExporter lists can send the collector the rows of anything that role can read. With `pg_monitor` that includes the statement text of every session in `pg_stat_activity.query`, and a table becomes readable once someone grants `SELECT` on it to the role. Metric queries reach the same data through a label column. `instance test` prints the records of every event query, so whoever can run commands in the sidecar container sees them too.
+
+Kubernetes RBAC decides who can do this: the `create`, `update` and `patch` verbs on `eventquerysets` in the API group `telemetry.gabrosys.github.io`, and the same verbs on `telemetryexporters`, whose `spec.events.querySets` picks the sets. Grant them only to those who may read what the monitoring role reads.
+
+Each sidecar's Role grants `get`, `list` and `watch` on the EventQuerySets that its TelemetryExporter lists, by name. A sidecar can't read the other sets in its namespace.
 
 ## Values that other outputs show
 

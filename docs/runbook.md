@@ -34,7 +34,7 @@ make dev-up KIND_CLUSTER=${KIND_CLUSTER:?set KIND_CLUSTER, see section 1} CNPG_V
 kubectl config use-context kind-${KIND_CLUSTER:?set KIND_CLUSTER, see section 1}
 ```
 
-If you have no collector, apply the example one. It receives OTLP and logs every metric it gets.
+If you have no collector, apply the example one. It receives OTLP and logs every metric and event it gets.
 
 ```bash
 kubectl apply -f docs/examples/collector.yaml
@@ -75,6 +75,7 @@ Apply the CRDs first and wait until the API server serves them.
 kubectl apply --server-side -k config/crd
 kubectl wait --for=condition=Established \
   crd/metricquerysets.telemetry.gabrosys.github.io \
+  crd/eventquerysets.telemetry.gabrosys.github.io \
   crd/telemetryexporters.telemetry.gabrosys.github.io --timeout=60s
 ```
 
@@ -305,7 +306,7 @@ A healthy Cluster shows this and nothing else:
 {"exporter":"default","exporterState":"ok","identity":"ready"}
 ```
 
-`exporterState` is `ok`, `missing` or `invalid`. `identity` is `ready` or `pending`. `message` (the first line of the exporter's error) and `problems` (a sorted list) appear only when there is something to say. [Section 7](#7-troubleshooting) covers each one.
+`exporterState` is `ok`, `missing` or `invalid`. `identity` is `ready` or `pending`. `message` (the first line of the exporter's error) and `problems` (a sorted list) appear only when there is something to say. [Section 8](#8-troubleshooting) covers each one.
 
 The plugin creates four objects for the Cluster in its namespace: a ServiceAccount, a Role and a RoleBinding named `<cluster>.telemetry`, and a token Secret named `<cluster>.telemetry-token`.
 
@@ -355,7 +356,110 @@ A push pipeline has no scrape `up`: when a sidecar stops, its series stop arrivi
 
 The last three arrive only while exports work, so they do not replace the heartbeat. A series that disappears is not marked stale. Backends see it age out. The catalogue of every self-metric, with attributes, is in [self-metrics.md](self-metrics.md).
 
-## 7. Troubleshooting
+## 7. Send query events
+
+An event query reads the rows that appeared in a time window since its previous run and sends each row to the collector as an OpenTelemetry event: an OTLP log record with an event name. It runs in the same sidecar as the metric queries, through the same connection pool. CloudNativePG's monitoring ConfigMaps have no event format, so event queries live in their own resource, an `EventQuerySet` in the Cluster's namespace. The design, with every rule and limit, is in [events.md](design/events.md).
+
+### Write an event query
+
+The SQL must use `$1` as the window's lower bound and `$2` as its upper bound. Both are `timestamptz`. `timestampColumn` names the result column that holds each row's event time, and it must be `timestamptz` too. Filter on that column with `>= $1 AND < $2`, so the query reads exactly the window `[$1, $2)`. An index on the column keeps each run to its window.
+
+`docs/examples/eventqueryset.yaml` sends the rows of an audit table. Create the table and let the sidecar's role read it. In password mode, `ROLE` still holds your role from [section 4](#password-mode). In peer mode the role is `cnpg_metrics_exporter`.
+
+```bash
+ROLE=${ROLE:-cnpg_metrics_exporter}
+PRIMARY=$(kubectl get cluster.postgresql.cnpg.io $CLUSTER -n $NS -o jsonpath='{.status.currentPrimary}')
+kubectl exec -i $PRIMARY -n $NS -c postgres -- psql -v ON_ERROR_STOP=1 -d app <<EOF
+CREATE SCHEMA IF NOT EXISTS audit;
+CREATE TABLE IF NOT EXISTS audit.log (
+  id bigint GENERATED ALWAYS AS IDENTITY,
+  ts timestamptz NOT NULL DEFAULT now(),
+  actor text NOT NULL,
+  action text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS log_ts_idx ON audit.log (ts);
+GRANT USAGE ON SCHEMA audit TO $ROLE;
+GRANT SELECT ON audit.log TO $ROLE;
+EOF
+```
+
+Then apply the set and list it in the TelemetryExporter.
+
+```bash
+kubectl apply -n $NS -f docs/examples/eventqueryset.yaml
+kubectl patch telemetryexporter default -n $NS --type merge -p '{"spec":{"events":{"querySets":["audit-events"]}}}'
+```
+
+A TelemetryExporter lists at most 16 sets, each with at most 128 queries. When a key appears in two sets, the later set wins. Adding, editing or removing event queries rolls no instance. The identity controller grants the sidecar read access to each listed set, and the sidecar loads it like a `MetricQuerySet`, as the source `eventqueryset/<name>`.
+
+The events go to the collector that `spec.exporter` names, with the same protocol, TLS, headers and compression as the metrics. Over `http/protobuf` the sidecar appends `/v1/logs` to the base URL. In the `envFrom` ConfigMap or Secret, an `OTEL_EXPORTER_OTLP_LOGS_*` key wins over its generic `OTEL_EXPORTER_OTLP_*` form for events, and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is used as is. `OTEL_EXPORTER_OTLP_METRICS_*` keys don't apply to events. `spec.events` also sets how often the queue is exported (`exportInterval`, 10 s by default), the records per request (`maxRecordsPerRequest`, 1000 by default) and the limits below. Every field is in [crd-reference.md](crd-reference.md).
+
+Check the configuration, then run each event query once. `test` runs it as a first run and prints its records.
+
+```bash
+kubectl exec $CLUSTER-1 -n $NS -c otel-metrics -- /plugin-telemetry instance validate; echo "exit $?"
+kubectl exec $CLUSTER-1 -n $NS -c otel-metrics -- /plugin-telemetry instance test
+```
+
+Each record has the event name `audit.entry` (the query's `name`, else its key), the row's `ts` as its timestamp, the attribute `db.namespace` with the database it read, and a body with one entry per result column. The example collector's `debug` exporter logs the records it gets.
+
+### Choose the interval and the tolerance
+
+`interval` is how often the query runs, at least 1 s. Each run reads from the previous run's upper bound minus `tolerance` up to the server's `now()`. A first run reads back `interval` + `tolerance`.
+
+`tolerance` covers rows that become visible after a run has read their window. It has no default, because the right value depends on the table. Take the longest of these delays:
+
+- The time between a row's stamp and its commit. `DEFAULT now()` stamps a row with its transaction's start time, so a transaction that commits 3 s after it starts needs at least 3 s.
+- The clock skew between the host that wrote the timestamp and this instance, when the application sets it.
+- The replication lag, when the query runs on replicas (`instances: all`).
+
+The tolerance is at most 1 h. Consecutive windows overlap by `tolerance`, so the overlap's rows are read twice. The sidecar keeps a hash of each row in the overlap and skips the rows it has already sent. A row's hash covers every column, so two rows with equal values in every column count as one event. Select a key column, such as `id`, to keep them apart. All queries together keep at most `limits.maxOverlapHashes` hashes (50000 by default). A run that would pass it keeps none for its overlap, and the next run can send those rows again.
+
+### What is lost, and what arrives twice
+
+The sidecar keeps each query's window in memory only. After a gap longer than `interval` + `tolerance`, the rows written during the gap are lost. Each of these opens such a gap:
+
+- a restart of the sidecar container;
+- a restart of the Pod;
+- a switchover, because a primary-only query moves to the promoted instance and starts there with a first run.
+
+A failed, timed-out, skipped or refused run keeps its window, so the next run reads the missed rows as well. A run that hits `maxRowsPerRun` or `maxBytesPerRun` sends the rows read so far and moves on, so the rows past the cap are lost. At shutdown the sidecar makes one last export, and records still queued after it are lost.
+
+A record can reach the collector twice: when a first run re-reads the overlap of the previous sidecar process, and when a retry resends a request that the collector had accepted before its response was lost.
+
+### Primary or every instance
+
+`instances` is `primary` by default. A query on a replicated table returns the same rows on every instance, so every instance would send each event. Use `instances: all` for views whose rows differ per instance, such as `pg_stat_activity`. Each record carries the sidecar's resource attributes, `k8s.pod.name` among them, so the instance shows. With `all`, add the replication lag to the tolerance.
+
+### Route events apart from CloudNativePG's logs
+
+CloudNativePG 1.31 can export its own log records over OTLP ([future.md](design/future.md)). If they reach the same collector, both arrive in its `logs` pipeline. The events carry the instrumentation scope name `github.com/gabrosys/plugin-telemetry`, the same as the metrics, and always an event name. CloudNativePG's log records carry another scope name and no event name. Route on the scope name, or on a non-empty event name.
+
+### Watch event queries
+
+The sidecar reports these metrics with its other self-metrics ([events.md](design/events.md#self-metrics)). The `query` and `database` attributes name the query key and the database.
+
+- `cnpg_otel_event_runs_total` by `outcome`, with the outcomes of metric query runs. `capped` means a run hit `maxRowsPerRun` or `maxBytesPerRun` and lost the rows past it. `error` includes a result with two columns of the same name. A query that doesn't use both `$1` and `$2` fails every run.
+- `cnpg_otel_event_last_success_timestamp_seconds` per query and database. A table with no new rows sends no records, so watch this metric, not the export heartbeat, to find a query that has stopped.
+- `cnpg_otel_event_records_total`: records put in the queue.
+- `cnpg_otel_event_records_dropped_total` by `reason` (table below).
+- `cnpg_otel_event_queue_bytes`: the bytes waiting for export, at most `limits.maxQueuedBytes`.
+- `cnpg_otel_event_overlap_unkept_total`: overlap rows whose hash wasn't kept because `maxOverlapHashes` was reached. Those rows can arrive twice.
+- `otel.sdk.exporter.log.exported`: records the collector accepted, or rejected with `error.type`.
+- `cnpg_otel_last_event_export_success_timestamp_seconds`: the time of the last export with at least one accepted record.
+
+| Reason | When | What to do |
+|---|---|---|
+| `outside_window` | The row's event time is NULL or outside `[$1, $2)` | Filter on `timestampColumn` with `>= $1 AND < $2` |
+| `conversion` | A value can't be converted, or a text value isn't valid UTF-8 | Cast the column in the SQL, or leave it out |
+| `duplicate` | The row's hash is in the overlap set | Nothing. The overlap reads these rows twice |
+| `too_large` | The record is larger than `limits.maxRecordBytes` (64 KiB by default) | Select less, or raise the limit, up to `maxBytesPerRun` |
+| `queue_full` | The run's records don't fit in the queue, so the whole run is dropped | Check that exports work, then raise `limits.maxQueuedBytes` if needed |
+| `export` | An export failed with a permanent error, or the collector rejected the records | Read `otel.sdk.exporter.log.exported` and the sidecar's log |
+
+The memory that events hold is at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the overlap hashes. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
+
+## 8. Troubleshooting
 
 The plugin's status is in the Cluster ([section 5](#5-check-that-it-works)). The sidecar's logs are `kubectl logs <instance Pod> -n $NS -c otel-metrics`, as JSON lines. The plugin's logs are `kubectl logs -n cnpg-system -l app.kubernetes.io/name=plugin-telemetry --tail=-1`. To make CloudNativePG reconcile a Cluster and refresh its plugin status, touch it:
 
@@ -377,19 +481,19 @@ kubectl annotate cluster.postgresql.cnpg.io $CLUSTER -n $NS runbook.telemetry.ga
 | `cnpg_otel_check{check="superuser"}` is 1 | `cnpg_collector_up` is not reported, and no query runs. The sidecar logs `query failed` with `"query":"facts"`, `"outcome":"denied"` and the error `the session role is a superuser: <role>; no query runs until the role is not a superuser`. | The sidecar must log in as a role that is not a superuser. In password mode, check the `username` in the Secret that `passwordSecret` names, and the managed role ([section 4](#password-mode)). |
 | `cnpg_otel_query_runs_total` has `outcome="denied"` | `cnpg_otel_check{check="pg_monitor"}` is 0 when the role is not in `pg_monitor`. The sidecar logs `query failed` with `"outcome":"denied"`. PostgreSQL reports it as SQLSTATE 42501. | Put the role in `pg_monitor`. In password mode that is `inRoles` of the managed role. If `pg_monitor` is held, the query reads something `pg_monitor` cannot, so change the query. |
 | Exports fail | `cnpg_otel_exports_total{outcome="error"}` rises. The sidecar logs `export metrics` with an `error.type`: `timeout`, `_OTHER`, `request_too_large`, an HTTP status such as `401` or a gRPC code such as `Unavailable`. A partly accepted export logs `export partially rejected`. The log says `export recovered` once exports work again. | Check from the Cluster's namespace that the endpoint resolves and answers, that no NetworkPolicy blocks it, and that `exporter.endpoint`, protocol and credentials match the collector. |
-| `ImagePullBackOff` after an image change | `kubectl get pods -n $NS` shows `Init:ImagePullBackOff` or `Init:ErrImagePull` on instance Pods. The sidecar is an init container, so the Pod never starts. | The sidecar digest in the `telemetry-sidecar-image` ConfigMap cannot be pulled by that node. Make it pullable, or put the previous digest back ([section 10](#10-upgrade-the-plugin)). Either change rolls the instances again, and each Cluster needs a touch ([section 10](#10-upgrade-the-plugin) step 3). |
-| The plugin's Pods are not ready | The log of a replica stops at `waiting for the sidecar image`, with no `ignoring sidecar image configmap` line. The plugin serves only after it logs `sidecar image loaded, serving`. A log that stops at `waiting for the caches to sync` means the caches have not synced. | With no `ignoring` line, the ConfigMap is missing or the replica has no API server access. Check that the `telemetry-sidecar-image` ConfigMap exists in `cnpg-system`, then look for a NetworkPolicy ([section 9](#9-restrict-the-plugins-network)). `ignoring sidecar image configmap` means the `image` value is invalid: it must be `<repository>@sha256:<64 hex digits>`, and a tag is refused. Fix the ConfigMap. |
+| `ImagePullBackOff` after an image change | `kubectl get pods -n $NS` shows `Init:ImagePullBackOff` or `Init:ErrImagePull` on instance Pods. The sidecar is an init container, so the Pod never starts. | The sidecar digest in the `telemetry-sidecar-image` ConfigMap cannot be pulled by that node. Make it pullable, or put the previous digest back ([section 11](#11-upgrade-the-plugin)). Either change rolls the instances again, and each Cluster needs a touch ([section 11](#11-upgrade-the-plugin) step 3). |
+| The plugin's Pods are not ready | The log of a replica stops at `waiting for the sidecar image`, with no `ignoring sidecar image configmap` line. The plugin serves only after it logs `sidecar image loaded, serving`. A log that stops at `waiting for the caches to sync` means the caches have not synced. | With no `ignoring` line, the ConfigMap is missing or the replica has no API server access. Check that the `telemetry-sidecar-image` ConfigMap exists in `cnpg-system`, then look for a NetworkPolicy ([section 10](#10-restrict-the-plugins-network)). `ignoring sidecar image configmap` means the `image` value is invalid: it must be `<repository>@sha256:<64 hex digits>`, and a tag is refused. Fix the ConfigMap. |
 | `problems` names a plugin parameter | `unknown plugin parameter "<key>" is ignored`, or `invalid plugin parameters: sidecarCPU "<value>": <parse error>` or `invalid plugin parameters: sidecarMemory "<value>" is below 32Mi` (`10m` for CPU). The plugin logs `invalid sidecar resource, using the default`, and the sidecar gets the default. | Correct the key (`exporter`, `auth`, `passwordSecret`, `sidecarCPU`, `sidecarMemory`) or the value. A change to the resources rolls the instances. |
 
-## 8. Known log lines
+## 9. Known log lines
 
 On every clean stop of a plugin Pod, cnpg-i-machinery v0.4.2 logs an error-level line with the message `While terminating server` (`pkg/pluginhelper/http/server.go:222`). It logs it whenever the gRPC server's `Serve` returns something other than a closed-listener error, and a clean stop returns nil. The line is harmless; ignore it in alerts on error-level logs from the plugin.
 
-Every instance start can log an error-level `gather facts` line in the sidecar whose `error` contains `dial unix /controller/run/.s.PGSQL.5432: connect: no such file or directory`, followed about a second later by `gathered facts again`. PostgreSQL is not accepting connections yet, so the first facts round fails and the retry succeeds, which is harmless. A `gather facts` error that is not followed by `gathered facts again` is a real failure ([section 7](#7-troubleshooting)).
+Every instance start can log an error-level `gather facts` line in the sidecar whose `error` contains `dial unix /controller/run/.s.PGSQL.5432: connect: no such file or directory`, followed about a second later by `gathered facts again`. PostgreSQL is not accepting connections yet, so the first facts round fails and the retry succeeds, which is harmless. A `gather facts` error that is not followed by `gathered facts again` is a real failure ([section 8](#8-troubleshooting)).
 
 A query from a Secret (`spec.monitoring.customQueriesSecret`) that fails with a PostgreSQL error logs `query failed` with the error `PostgreSQL error, SQLSTATE <code>` and no message, because PostgreSQL's message can quote the query. Look the code up in PostgreSQL's error codes appendix, or run the query by hand.
 
-## 9. Restrict the plugin's network
+## 10. Restrict the plugin's network
 
 Read this section before you apply the policy. A replica that cannot sync its caches never serves CloudNativePG, and if no replica serves, every Cluster that opted in stops reconciling, failover included.
 
@@ -473,7 +577,7 @@ Delete the policy. The plugin recovers on its own once the traffic flows.
 kubectl delete networkpolicy plugin-telemetry -n cnpg-system
 ```
 
-## 10. Upgrade the plugin
+## 11. Upgrade the plugin
 
 Run the steps in this order. First keep the old reference, because you may need it.
 
@@ -541,7 +645,7 @@ cmp -s bin/image-ref bin/image-ref.previous && echo "same reference: nothing to 
    kubectl apply --server-side -k bin/install
    ```
 
-   The plugin logs `sidecar image updated` at once, but that does not roll a Cluster. CloudNativePG rolls a Cluster when it next reconciles it, and nothing makes a healthy Cluster reconcile on a ConfigMap change. In a test, no instance rolled for 6 minutes. Touch every opted-in Cluster, with the annotation from [section 7](#7-troubleshooting). This lists the Clusters in all namespaces whose `spec.plugins` names the plugin, then touches each one.
+   The plugin logs `sidecar image updated` at once, but that does not roll a Cluster. CloudNativePG rolls a Cluster when it next reconciles it, and nothing makes a healthy Cluster reconcile on a ConfigMap change. In a test, no instance rolled for 6 minutes. Touch every opted-in Cluster, with the annotation from [section 8](#8-troubleshooting). This lists the Clusters in all namespaces whose `spec.plugins` names the plugin, then touches each one.
 
    ```bash
    CLUSTERS=$(kubectl get cluster.postgresql.cnpg.io -A \
@@ -590,7 +694,7 @@ cmp -s bin/image-ref bin/image-ref.previous && echo "same reference: nothing to 
 
 4. Step 4 needs no command: a release that changes the Pod patch rolls every opted-in instance on upgrade, so read its release notes before you start. Like the ConfigMap change, it rolls a Cluster only at its next reconcile, so touch the Clusters and wait as in step 3.
 
-## 11. Remove the plugin
+## 12. Remove the plugin
 
 ### From a Cluster
 
@@ -626,7 +730,7 @@ The list holds no object named `<cluster>.telemetry` or `<cluster>.telemetry-tok
 
 ### Uninstall
 
-Remove the plugin from every Cluster first. The identity objects are deleted only while the plugin runs, and CloudNativePG cannot reconcile a Cluster that still names a plugin that is gone. Then delete what you applied. Deleting the CRDs deletes every TelemetryExporter and MetricQuerySet. The command removes only the objects in `config/`. It leaves the `cnpg-system` namespace, CloudNativePG, your Clusters and their namespaces in place, and a Cluster without the plugin entry no longer depends on the plugin.
+Remove the plugin from every Cluster first. The identity objects are deleted only while the plugin runs, and CloudNativePG cannot reconcile a Cluster that still names a plugin that is gone. Then delete what you applied. Deleting the CRDs deletes every TelemetryExporter, MetricQuerySet and EventQuerySet. The command removes only the objects in `config/`. It leaves the `cnpg-system` namespace, CloudNativePG, your Clusters and their namespaces in place, and a Cluster without the plugin entry no longer depends on the plugin.
 
 ```bash
 kubectl delete -k config

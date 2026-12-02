@@ -44,22 +44,26 @@ func Size(body attribute.Value) (int, error) {
 }
 
 // overhead is the memory a record whose body is body holds beyond the body's JSON length: recordCost, valueCost
-// for each map entry and list element, nested included, and the rounding of each text and bytes value.
+// for each map entry and list element, nested included, and the rounding of each text and bytes value and each
+// nested map key.
 func overhead(body attribute.Value) int {
-	return recordCost + values(body)
+	return recordCost + values(body, false)
 }
 
 // values is valueCost for each map entry and list element of v, nested included, plus the rounding of each text
-// and bytes value.
-func values(v attribute.Value) int {
+// and bytes value and, when v is nested, of each map key: the body's own keys are column names, which records share.
+func values(v attribute.Value, nested bool) int {
 	n := 0
 	if t := v.Type(); t == attribute.MAP {
 		for _, kv := range v.AsMap() {
-			n += valueCost + values(kv.Value)
+			n += valueCost + values(kv.Value, true)
+			if nested {
+				n += allocated(len(kv.Key)) - len(kv.Key)
+			}
 		}
 	} else if t == attribute.SLICE {
 		for _, e := range v.AsSlice() {
-			n += valueCost + values(e)
+			n += valueCost + values(e, true)
 		}
 	} else if t == attribute.STRING || t == attribute.BYTESLICE {
 		// AsString holds the bytes of a BYTESLICE too, without the copy AsByteSlice makes.

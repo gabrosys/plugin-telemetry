@@ -42,6 +42,18 @@ func bytesColumn(name string, size int) column {
 	}}
 }
 
+// jsonKeysColumn is a jsonb object of keys keys of size bytes each.
+func jsonKeysColumn(name string, keys, size int) column {
+	return column{name, pgtype.JSONBOID, func(i int) string {
+		kvs := make([]string, keys)
+		for k := range kvs {
+			s := fmt.Sprintf("%d-%d", i, k)
+			kvs[k] = fmt.Sprintf("%q:%d", s+strings.Repeat("k", max(0, size-len(s))), k)
+		}
+		return "{" + strings.Join(kvs, ",") + "}"
+	}}
+}
+
 func textColumn(name string, size int) column {
 	return column{name, pgtype.TextOID, func(i int) string {
 		s := fmt.Sprint(i)
@@ -129,5 +141,6 @@ var _ = Describe("The event queue's memory", Serial, func() {
 		Entry("text of 40000 bytes", []column{tsColumn(), textColumn("body", 40000)}, 10),
 		Entry("bytes of 32769 bytes", []column{tsColumn(), bytesColumn("body", 32769)}, 10),
 		Entry("nested jsonb", []column{tsColumn(), nested}, 100),
+		Entry("jsonb keys of 32769 bytes", []column{tsColumn(), jsonKeysColumn("doc", 4, 32769)}, 10),
 	)
 })

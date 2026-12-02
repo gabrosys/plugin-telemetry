@@ -1,4 +1,4 @@
-# A minimal OpenTelemetry Collector that receives OTLP and logs every metric it gets.
+# A minimal OpenTelemetry Collector that receives OTLP and logs every metric and event it gets.
 # Use it to try the plugin. Replace the debug exporter with your backend for real use.
 apiVersion: v1
 kind: Namespace
@@ -32,6 +32,10 @@ data:
     service:
       pipelines:
         metrics:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [debug]
+        logs:
           receivers: [otlp]
           processors: [memory_limiter]
           exporters: [debug]

@@ -58,6 +58,18 @@ var failureOnly = map[string]bool{
 	"cnpg_otel_query_dropped_series_total": true,
 }
 
+// eventsOnly are the catalogue metrics reported only with event queries configured, which this suite has none of.
+var eventsOnly = map[string]bool{
+	"cnpg_otel_event_runs_total":                            true,
+	"cnpg_otel_event_last_success_timestamp_seconds":        true,
+	"cnpg_otel_event_records_total":                         true,
+	"cnpg_otel_event_records_dropped_total":                 true,
+	"cnpg_otel_event_queue_bytes":                           true,
+	"cnpg_otel_event_overlap_unkept_total":                  true,
+	"otel.sdk.exporter.log.exported":                        true,
+	"cnpg_otel_last_event_export_success_timestamp_seconds": true,
+}
+
 // marshalShapes writes one metric per line, so the golden file diffs by metric.
 func marshalShapes(shapes []otlp.Shape) []byte {
 	GinkgoHelper()
@@ -269,10 +281,12 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 		AddReportEntry("up 1 after start", time.Since(started))
 	}, SpecTimeout(2*time.Minute))
 
+	itExportsEvents()
+
 	It("exports the self-metrics that need no failure", func(ctx SpecContext) {
 		var want []string
 		for _, m := range selfmetrics.ByComponent(selfmetrics.ComponentEngine) {
-			if !failureOnly[m.Name] {
+			if !failureOnly[m.Name] && !eventsOnly[m.Name] {
 				want = append(want, m.Name)
 			}
 		}

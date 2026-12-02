@@ -1,0 +1,140 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: eventquerysets.telemetry.gabrosys.github.io
+spec:
+  group: telemetry.gabrosys.github.io
+  names:
+    kind: EventQuerySet
+    listKind: EventQuerySetList
+    plural: eventquerysets
+    shortNames:
+    - eqs
+    singular: eventqueryset
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          EventQuerySet holds queries whose rows are sent as OpenTelemetry events. A TelemetryExporter lists
+          the sets it uses in spec.events.querySets.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Spec holds the queries.
+            properties:
+              queries:
+                additionalProperties:
+                  description: EventQuery is a query that reads the rows of a time
+                    window and sends each row as an event.
+                  properties:
+                    instances:
+                      description: Instances is primary, to run the query on the primary
+                        only, or all. The default is primary.
+                      enum:
+                      - primary
+                      - all
+                      type: string
+                    interval:
+                      description: Interval is how often the query runs, such as 30s.
+                        At least 1s.
+                      maxLength: 32
+                      type: string
+                      x-kubernetes-validations:
+                      - message: interval must be a Go duration, such as 30s, 1m30s
+                          or 500ms
+                        rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
+                      - message: interval must be at least 1s
+                        rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                          || duration(self) >= duration(''1s'')'
+                    name:
+                      description: Name replaces the query key as the event name.
+                      type: string
+                    predicate_query:
+                      description: PredicateQuery is SQL that runs first. Query runs
+                        only when the first column of the first row is true.
+                      type: string
+                    query:
+                      description: Query is the SQL to run, with $1 as the window's
+                        lower bound and $2 as its upper bound, both timestamptz.
+                      minLength: 1
+                      type: string
+                    runonserver:
+                      description: RunOnServer is a semantic version range of PostgreSQL
+                        servers the query runs on, such as ">=18.0.0".
+                      type: string
+                    target_databases:
+                      description: TargetDatabases lists the databases to run the
+                        query in, as for a MetricQuerySet query.
+                      items:
+                        type: string
+                      maxItems: 64
+                      type: array
+                    timestampColumn:
+                      description: TimestampColumn is the timestamptz result column
+                        that holds each row's event time.
+                      minLength: 1
+                      type: string
+                    tolerance:
+                      description: Tolerance is how far back each run re-reads before
+                        the previous run's upper bound. From 0s to 1h.
+                      maxLength: 32
+                      type: string
+                      x-kubernetes-validations:
+                      - message: tolerance must be a Go duration, such as 5s, 1m30s
+                          or 500ms
+                        rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
+                      - message: tolerance must be at least 0s
+                        rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                          || duration(self) >= duration(''0s'')'
+                      - message: tolerance must be at most 1h
+                        rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                          || duration(self) <= duration(''1h'')'
+                  required:
+                  - interval
+                  - query
+                  - timestampColumn
+                  - tolerance
+                  type: object
+                description: |-
+                  Queries maps a query key to its definition. A key starts with a letter or underscore and
+                  continues with letters, digits and underscores, up to 63 characters.
+                maxProperties: 128
+                minProperties: 1
+                type: object
+                x-kubernetes-validations:
+                - message: query names must match ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$
+                  rule: self.all(k, k.matches('^[a-zA-Z_][a-zA-Z0-9_]{0,62}$'))
+            required:
+            - queries
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

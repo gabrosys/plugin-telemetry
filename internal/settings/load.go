@@ -21,6 +21,7 @@ type presence struct {
 	Exporter struct {
 		Timeout *time.Duration `yaml:"timeout"`
 	} `yaml:"exporter"`
+	Events *struct{} `yaml:"events"`
 }
 
 // Defaults returns the settings Parse starts from; Cluster, the endpoint and the exporter timeout are not defaulted here.
@@ -55,6 +56,22 @@ func Defaults() Settings {
 	}
 }
 
+// DefaultEvents returns the events settings an events block starts from; the endpoint, the sources and the
+// exporter's connection settings are not defaulted here.
+func DefaultEvents() Events {
+	return Events{
+		ExportInterval:       10 * time.Second,
+		MaxRecordsPerRequest: 1000,
+		Limits: EventLimits{
+			MaxRowsPerRun:    10000,
+			MaxBytesPerRun:   1 << 20,
+			MaxRecordBytes:   64 << 10,
+			MaxQueuedBytes:   4 << 20,
+			MaxOverlapHashes: 50000,
+		},
+	}
+}
+
 // DefaultExporterTimeout is the exporter timeout when none is set: the lower of 10s and half the interval.
 func DefaultExporterTimeout(interval time.Duration) time.Duration {
 	return min(10*time.Second, interval/2)
@@ -70,15 +87,26 @@ func Parse(data []byte, dir string) (Settings, error) {
 		return Settings{}, fmt.Errorf("parse settings: %w", err)
 	}
 	if doc != nil {
-		if err := doc.Load(&s, yaml.WithKnownFields()); err != nil {
+		if err := doc.Load(&seen); err != nil {
 			return Settings{}, fmt.Errorf("parse settings: %w", err)
 		}
-		if err := doc.Load(&seen); err != nil {
+		if seen.Events != nil {
+			// Decoding fills the defaults' fields the block sets.
+			events := DefaultEvents()
+			s.Events = &events
+		}
+		if err := doc.Load(&s, yaml.WithKnownFields()); err != nil {
 			return Settings{}, fmt.Errorf("parse settings: %w", err)
 		}
 	}
 	if seen.Exporter.Timeout == nil {
 		s.Exporter.Timeout = DefaultExporterTimeout(s.Exporter.Interval)
+	}
+	if e := s.Events; e != nil {
+		e.Protocol, e.Compression, e.HeadersFile, e.Timeout = s.Exporter.Protocol, s.Exporter.Compression, s.Exporter.HeadersFile, s.Exporter.Timeout
+		if seen.Exporter.Timeout == nil {
+			e.Timeout = DefaultExporterTimeout(e.ExportInterval)
+		}
 	}
 	for i := range s.Groups {
 		if i < len(seen.Groups) && seen.Groups[i].Interval == nil {
@@ -125,6 +153,12 @@ func (s *Settings) resolvePaths(dir string) {
 	s.Exporter.TLS.CAFile = resolve(dir, s.Exporter.TLS.CAFile)
 	s.Exporter.TLS.CertFile = resolve(dir, s.Exporter.TLS.CertFile)
 	s.Exporter.TLS.KeyFile = resolve(dir, s.Exporter.TLS.KeyFile)
+	if s.Events != nil {
+		for i := range s.Events.Sources {
+			s.Events.Sources[i] = resolve(dir, s.Events.Sources[i])
+		}
+		s.Events.HeadersFile = resolve(dir, s.Events.HeadersFile)
+	}
 }
 
 func resolve(dir, p string) string {

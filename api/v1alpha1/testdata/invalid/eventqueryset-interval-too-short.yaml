@@ -1,0 +1,13 @@
+# want: interval must be at least 1s
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: events
+  namespace: app
+spec:
+  queries:
+    audit_log:
+      query: SELECT ts FROM audit.log WHERE ts >= $1 AND ts < $2
+      timestampColumn: ts
+      interval: 999ms
+      tolerance: 5s

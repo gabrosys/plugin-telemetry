@@ -381,7 +381,7 @@ var (
 	cnpgMatrix = regexp.MustCompile(`'(\[[^']*\])'\)\s*\}\}$`)
 )
 
-var _ = It("offers every Makefile e2e suite in e2e.yml", func() {
+var _ = It("offers every Makefile e2e suite and measure in e2e.yml", func() {
 	match := e2eSuites.FindStringSubmatch(string(readRepoFile("Makefile")))
 	Expect(match).NotTo(BeNil())
 
@@ -399,7 +399,7 @@ var _ = It("offers every Makefile e2e suite in e2e.yml", func() {
 	Expect(yaml.Unmarshal([]byte(wf.raw), &doc)).To(Succeed())
 
 	Expect(doc.On.Dispatch.Inputs).To(HaveKey("suite"))
-	Expect(doc.On.Dispatch.Inputs["suite"].Options).To(ConsistOf(strings.Fields(match[1])))
+	Expect(doc.On.Dispatch.Inputs["suite"].Options).To(ConsistOf(append(strings.Fields(match[1]), "measure")))
 })
 
 var _ = Describe("the Makefile", func() {

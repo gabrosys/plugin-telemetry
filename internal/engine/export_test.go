@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
+	"k8s.io/utils/clock"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
@@ -32,6 +37,44 @@ func RunWith(ctx context.Context, o Options, gather func(context.Context, settin
 	e.run(ctx)
 	return nil
 }
+
+// RunWithWindows is RunWith that first hands got the engine's event window states.
+func RunWithWindows(ctx context.Context, o Options, gather func(context.Context, settings.Settings) (planner.Facts, error), got func(*events.Windows)) error {
+	e, err := newEngine(ctx, o, gather)
+	if err != nil {
+		return err
+	}
+	got(&e.plan.windows)
+	e.run(ctx)
+	return nil
+}
+
+// RunWithQueue is RunWith that first hands got a function that returns the engine's current events sink,
+// nil without one, and a function that queues records through that sink and reports whether it took them.
+func RunWithQueue(
+	ctx context.Context, o Options, gather func(context.Context, settings.Settings) (planner.Facts, error),
+	got func(current func() (sink any, enqueue func([]events.Record) bool)),
+) error {
+	e, err := newEngine(ctx, o, gather)
+	if err != nil {
+		return err
+	}
+	got(func() (any, func([]events.Record) bool) {
+		sink := e.events.Load()
+		if sink == nil || sink.pipeline == nil {
+			return nil, func([]events.Record) bool { return false }
+		}
+		return sink, runQueue{ctx: ctx, sink: sink}.Enqueue
+	})
+	e.run(ctx)
+	return nil
+}
+
+// Discard is an events.Queue that takes every record and drops it.
+type Discard struct{}
+
+// Enqueue drops the records and reports true.
+func (Discard) Enqueue([]events.Record) bool { return true }
 
 // ErrorLog is errorLog.
 type ErrorLog = errorLog
@@ -121,7 +164,7 @@ func RecordFromSource(ctx context.Context, cfg Config, source string, res execut
 		return err
 	}
 	e.plan.current = &configuration{result: sources.Result{Entries: []sources.Entry{{Key: res.Job.Query, Source: source}}}}
-	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}})
+	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}}, planner.Plan{})
 	e.record(ctx, res)
 	return e.mp.Shutdown(ctx)
 }
@@ -175,6 +218,11 @@ func RecordFailureBetweenSuccesses(ctx context.Context, failed executor.Result) 
 
 // queryRuns returns cnpg_otel_query_runs_total for job with outcome, from one collection of e.
 func queryRuns(ctx context.Context, e *engine, job planner.Job, outcome selfmetrics.Outcome) (int64, error) {
+	return runs(ctx, e, "cnpg_otel_query_runs_total", job, outcome)
+}
+
+// runs returns the counter name of runs for job with outcome, from one collection of e.
+func runs(ctx context.Context, e *engine, name string, job planner.Job, outcome selfmetrics.Outcome) (int64, error) {
 	var rm metricdata.ResourceMetrics
 	if err := e.reader.Collect(ctx, &rm); err != nil {
 		return 0, err
@@ -184,7 +232,7 @@ func queryRuns(ctx context.Context, e *engine, job planner.Job, outcome selfmetr
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			sum, ok := m.Data.(metricdata.Sum[int64])
-			if m.Name != "cnpg_otel_query_runs_total" || !ok {
+			if m.Name != name || !ok {
 				continue
 			}
 			for _, dp := range sum.DataPoints {
@@ -353,4 +401,246 @@ func SetNewExporter(f func(context.Context, settings.Exporter, sources.ReadFile)
 	prev := newExporter
 	newExporter = f
 	return func() { newExporter = prev }
+}
+
+// SkippedEventRun plans the event job job, finishes a run of it that read up to upper and runs it once more
+// while a connect that never completes holds the pool's only slot. It returns the job's window state before
+// and after that run and the event runs counted skipped.
+func SkippedEventRun(ctx context.Context, job planner.Job, upper time.Time) (before, after events.State, skipped int64, err error) {
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return before, after, 0, err
+	}
+	var (
+		mu       sync.Mutex // guards conns
+		conns    []net.Conn // accepted and never answered
+		accepted = make(chan struct{}, 1)
+		done     = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	defer func() {
+		err = errors.Join(err, lis.Close())
+		<-done
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			err = errors.Join(err, c.Close())
+		}
+	}()
+
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return before, after, 0, err
+	}
+	addr, ok := lis.Addr().(*net.TCPAddr)
+	if !ok {
+		return before, after, 0, fmt.Errorf("listener address %v is not TCP", lis.Addr())
+	}
+	ev := settings.DefaultEvents()
+	s := settings.Settings{
+		Postgres:     settings.Postgres{Host: "127.0.0.1", Port: addr.AddrPort().Port(), User: "u", Database: job.Database, MaxConnections: 1},
+		Limits:       settings.Limits{QueryTimeout: time.Second, LockTimeout: time.Second},
+		PlanInterval: time.Minute,
+		Events:       &ev,
+	}
+	e.swapPool(ctx, s)
+	defer e.teardown()
+	e.setEvents(ctx, s, nil, nil)
+	e.plan.setPlanned(planner.Plan{}, planner.Plan{Jobs: []planner.Job{job}})
+	key := events.Key{Query: job.Query, Database: job.Database}
+	run := e.plan.windows.Begin(key, job.Event, upper, upper)
+	if run == nil {
+		return before, after, 0, errors.New("the event job is not planned")
+	}
+	e.plan.windows.Finish(run, Discard{}, 0, e.stats)
+	before, _ = e.plan.windows.Get(key, job.Fingerprint)
+
+	holdCtx, release := context.WithCancel(ctx)
+	held := make(chan error, 1)
+	go func() {
+		_, free, err := e.runner.pool.AcquireNow(holdCtx, job.Database)
+		if err == nil {
+			free()
+		}
+		held <- err
+	}()
+	select {
+	case <-accepted:
+	case <-ctx.Done():
+		release()
+		return before, after, 0, errors.Join(ctx.Err(), <-held)
+	}
+	e.runJob(ctx, job)
+	release()
+	if err := <-held; err == nil {
+		return before, after, 0, errors.New("the held connect succeeded")
+	}
+
+	after, _ = e.plan.windows.Get(key, job.Fingerprint)
+	skipped, err = runs(ctx, e, "cnpg_otel_event_runs_total", job, selfmetrics.OutcomeSkipped)
+	return before, after, skipped, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// CountEventBuilds makes the constructors of the events exporter, pipeline and loop count their calls. It
+// returns the counts so far and the function that restores the constructors.
+func CountEventBuilds() (count func() (exporters, pipelines, loops int), restore func()) {
+	prevExp, prevPipe, prevLoop := newLogExporter, newEventPipeline, newEventLoop
+	var exporters, pipelines, loops atomic.Int32
+	newLogExporter = func(ctx context.Context, s settings.Settings, read sources.ReadFile) (*export.LogExporter, error) {
+		exporters.Add(1)
+		return prevExp(ctx, s, read)
+	}
+	newEventPipeline = func(res *resource.Resource) *export.EventPipeline {
+		pipelines.Add(1)
+		return prevPipe(res)
+	}
+	newEventLoop = func(
+		q *export.EventQueue, exp *export.LogExporter, clk clock.Clock, rnd *rand.Rand, stats *selfmetrics.Stats, interval time.Duration, maxRecords int,
+	) *export.EventLoop {
+		loops.Add(1)
+		return prevLoop(q, exp, clk, rnd, stats, interval, maxRecords)
+	}
+	count = func() (int, int, int) { return int(exporters.Load()), int(pipelines.Load()), int(loops.Load()) }
+	restore = func() { newLogExporter, newEventPipeline, newEventLoop = prevExp, prevPipe, prevLoop }
+	return count, restore
+}
+
+// EventExporterMetricsAfterRemoval sets up events with one accepted events export counted, then sets up settings
+// without events, and returns the metrics one collection of the engine has points for, before and after.
+func EventExporterMetricsAfterRemoval(ctx context.Context) (before, after []string, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	e.stats.EventExport(selfmetrics.ExportRecord{
+		Outcome: selfmetrics.OutcomeOK, At: time.Now(), Points: 1,
+		ComponentType: "otlp_http_log_exporter", ServerAddress: "collector", ServerPort: 4318,
+	})
+	if before, err = collectedNames(ctx, e); err != nil {
+		return nil, nil, errors.Join(err, e.mp.Shutdown(ctx))
+	}
+	e.setEvents(ctx, settings.Settings{}, nil, nil)
+	after, err = collectedNames(ctx, e)
+	return before, after, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// EventQueueMetricsAfterRemoval sets up events, then sets up settings without events and enqueues a record
+// through the removed sink's queue, as a run that loaded it before the removal does. It returns whether the
+// queue took the record and the metrics one collection of the engine has points for afterwards.
+func EventQueueMetricsAfterRemoval(ctx context.Context) (queued bool, after []string, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return false, nil, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	sink := e.events.Load()
+	e.setEvents(ctx, settings.Settings{}, nil, nil)
+	queued = sink.queue.Enqueue([]export.EventRecord{{Query: "q", Database: "app", Size: 1}})
+	after, err = collectedNames(ctx, e)
+	return queued, after, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// collectedNames returns the names of the metrics with points in one collection of e.
+func collectedNames(ctx context.Context, e *engine) ([]string, error) {
+	var rm metricdata.ResourceMetrics
+	if err := e.reader.Collect(ctx, &rm); err != nil {
+		return nil, fmt.Errorf("collect: %w", err)
+	}
+	var names []string
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch d := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				if len(d.DataPoints) > 0 {
+					names = append(names, m.Name)
+				}
+			case metricdata.Gauge[float64]:
+				if len(d.DataPoints) > 0 {
+					names = append(names, m.Name)
+				}
+			}
+		}
+	}
+	return names, nil
+}
+
+// RecordEvent plans the event job job, finishes a run of it that read up to upper, then begins a run that reads
+// up to upper + 1s, replans job out and back in when replan is set, and records the result result makes of
+// that run. It returns the job's window state before and after the record, and the event runs counted with
+// the result's outcome and the job's last success time, or zero, after it.
+func RecordEvent(
+	ctx context.Context, job planner.Job, upper time.Time, replan bool, result func(*events.Run) executor.Result,
+) (before, after events.State, counted int64, lastSuccess float64, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return before, after, 0, 0, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	defer e.teardown()
+	plan := planner.Plan{Jobs: []planner.Job{job}}
+	e.plan.setPlanned(planner.Plan{}, plan)
+	key := events.Key{Query: job.Query, Database: job.Database}
+	first := e.plan.windows.Begin(key, job.Event, upper, upper)
+	if first == nil {
+		return before, after, 0, 0, errors.New("the event job is not planned")
+	}
+	e.plan.windows.Finish(first, Discard{}, 0, e.stats)
+	before, _ = e.plan.windows.Get(key, job.Fingerprint)
+
+	run := e.plan.windows.Begin(key, job.Event, upper.Add(time.Second), upper.Add(time.Second))
+	if replan {
+		e.plan.setPlanned(planner.Plan{}, planner.Plan{})
+		e.plan.setPlanned(planner.Plan{}, plan)
+	}
+	res := result(run)
+	e.recordEvent(ctx, res, e.events.Load())
+
+	after, _ = e.plan.windows.Get(key, job.Fingerprint)
+	if counted, err = runs(ctx, e, "cnpg_otel_event_runs_total", job, res.Outcome); err != nil {
+		return before, after, 0, 0, errors.Join(err, e.mp.Shutdown(ctx))
+	}
+	lastSuccess, err = lastValue(ctx, e, "cnpg_otel_event_last_success_timestamp_seconds", job)
+	return before, after, counted, lastSuccess, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// lastValue returns the value of the gauge name for job, from one collection of e; zero when it has none.
+func lastValue(ctx context.Context, e *engine, name string, job planner.Job) (float64, error) {
+	var rm metricdata.ResourceMetrics
+	if err := e.reader.Collect(ctx, &rm); err != nil {
+		return 0, fmt.Errorf("collect: %w", err)
+	}
+	want := attribute.NewSet(attribute.String("query", job.Query), attribute.String("database", job.Database))
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			g, ok := m.Data.(metricdata.Gauge[float64])
+			if m.Name != name || !ok {
+				continue
+			}
+			for _, dp := range g.DataPoints {
+				if dp.Attributes.Equals(&want) {
+					return dp.Value, nil
+				}
+			}
+		}
+	}
+	return 0, nil
 }

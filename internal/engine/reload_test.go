@@ -2,13 +2,20 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
+	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
+	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 const alphaBeta = `alpha:
@@ -95,5 +102,89 @@ var _ = Describe("Planning", func() {
 		n := len(h.roundTimes())
 		h.advance(func() bool { return len(h.roundTimes()) >= n+2 })
 		Expect(plans(h)()).To(Equal(2))
+	})
+})
+
+var _ = Describe("Event planning", func() {
+	It("event window state", func() {
+		var (
+			standby atomic.Bool
+			windows atomic.Pointer[events.Windows]
+		)
+		ev := sources.EventQuery{Query: "SELECT now() AS ts WHERE $1::timestamptz < $2", TimestampColumn: "ts", Interval: 30 * time.Second, Tolerance: 5 * time.Second}
+		file := func(q sources.EventQuery) string {
+			f := fmt.Sprintf("ev:\n  query: %q\n  timestampColumn: %s\n  interval: %s\n  tolerance: %s\n", q.Query, q.TimestampColumn, q.Interval, q.Tolerance)
+			if q.Name != "" {
+				f += fmt.Sprintf("  name: %s\n", q.Name)
+			}
+			return f
+		}
+		h := runWith(func(url string) *memConfig {
+			files := httpFiles()
+			files["/mem/events.yaml"] = file(ev)
+			return newMemConfig(fastSettings(url)+fmt.Sprintf("events:\n  endpoint: %s/v1/logs\n  sources: [/mem/events.yaml]\n", url), files)
+		}, func(context.Context, int) (planner.Facts, error) {
+			f := memPrimary
+			f.InRecovery = standby.Load()
+			return f, nil
+		}, runOptions{windows: func(w *events.Windows) { windows.Store(w) }})
+		plans := func() int { return h.logged(`"msg"="plan updated"`) }
+		key := events.Key{Query: "ev", Database: "postgres"}
+		state := func(q sources.EventQuery) (events.State, bool) {
+			return windows.Load().Get(key, events.Define("ev", q, queries.Options{}).Fingerprint)
+		}
+		lower := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+		succeed := func(q sources.EventQuery) {
+			GinkgoHelper()
+			s, ok := state(q)
+			Expect(ok).To(BeTrue())
+			Expect(s.First()).To(BeTrue())
+			d := events.Define("ev", q, queries.Options{})
+			upper := lower.Add(q.Tolerance)
+			run := windows.Load().Begin(key, &d, upper, upper)
+			Expect(run).NotTo(BeNil())
+			Expect(windows.Load().Finish(run, engine.Discard{}, 0, selfmetrics.NewStats())).To(BeTrue())
+		}
+		h.advance(func() bool { return plans() == 1 })
+		succeed(ev)
+
+		By("a rebuild with the definition unchanged")
+		h.cfg.set(func() { h.cfg.files["/mem/queries.yaml"] = alphaBeta + gamma })
+		h.reload()
+		h.advance(func() bool { return plans() == 2 })
+		Expect(h.logged("configuration applied")).To(Equal(2))
+		s, ok := state(ev)
+		Expect(ok).To(BeTrue())
+		Expect(s.Lower).To(Equal(lower))
+		Expect(s.First()).To(BeFalse())
+
+		n := 2
+		for _, change := range []func(*sources.EventQuery){
+			func(q *sources.EventQuery) { q.Query += " AND true" },
+			func(q *sources.EventQuery) { q.Tolerance = 6 * time.Second },
+			func(q *sources.EventQuery) { q.Interval = time.Minute },
+			func(q *sources.EventQuery) { q.Name = "renamed" },
+		} {
+			prev := ev
+			change(&ev)
+			h.cfg.set(func() { h.cfg.files["/mem/events.yaml"] = file(ev) })
+			h.reload()
+			n++
+			h.advance(func() bool { return plans() == n })
+			_, planned := state(prev)
+			Expect(planned).To(BeFalse())
+			succeed(ev)
+		}
+
+		By("a job dropped on a replica and added again on a primary")
+		standby.Store(true)
+		h.advance(func() bool { return plans() == n+1 })
+		_, planned := state(ev)
+		Expect(planned).To(BeFalse())
+		standby.Store(false)
+		h.advance(func() bool { return plans() == n+2 })
+		s, ok = state(ev)
+		Expect(ok).To(BeTrue())
+		Expect(s.First()).To(BeTrue())
 	})
 })

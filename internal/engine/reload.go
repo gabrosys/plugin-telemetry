@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
@@ -25,33 +26,44 @@ import (
 type configuration struct {
 	settings       settings.Settings
 	result         sources.Result
+	events         sources.EventResult
 	defs           []queries.Definition // in the order of result.Entries
+	eventDefs      []events.Definition  // in the order of events.Entries
 	exporterDigest string               // of the files the exporter reads
 }
 
 // replanner holds the configuration in force and rebuilds the plan when it or the facts change.
-// whilePlanned may be called from any goroutine; every other method runs on the engine's control goroutine.
+// whilePlanned and whileEventPlanned may be called from any goroutine; every other method runs on the engine's control goroutine.
 type replanner struct {
-	cfg    Config
-	stats  *selfmetrics.Stats
-	store  *snapshot.Store
-	errs   *errorLog
-	update func(planner.Plan)
+	cfg   Config
+	stats *selfmetrics.Stats
+	store *snapshot.Store
+	errs  *errorLog
+	// eventErrs is errs for the event queries.
+	eventErrs *errorLog
+	update    func(planner.Plan)
 
 	loader     *sources.Loader
+	events     *sources.EventLoader
 	current    *configuration // nil until the first valid configuration
 	facts      *planner.Facts // nil until the first facts round
 	skipped    []string       // the databases skipped for their names in the last facts round
 	generation uint64
 	digest     string // of the settings bytes, the sources and the exporter files the last reload read
 
-	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
-	planned   map[snapshot.Key]string // the fingerprint of each planned job
-	sensitive map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
+	// mu guards planned, sensitive, eventPlanned and eventSensitive, and orders the window plans; whilePlanned
+	// and whileEventPlanned hold it while a result is written.
+	mu             sync.RWMutex
+	planned        map[snapshot.Key]string // the fingerprint of each planned job
+	sensitive      map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
+	eventPlanned   map[events.Key]string   // the fingerprint of each planned event job
+	eventSensitive map[string]bool         // sensitive, for the event queries
+
+	windows events.Windows // the window state of each planned event job
 }
 
-func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {
-	return &replanner{cfg: cfg, stats: stats, store: store, errs: errs, update: update}
+func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs, eventErrs *errorLog, update func(planner.Plan)) *replanner {
+	return &replanner{cfg: cfg, stats: stats, store: store, errs: errs, eventErrs: eventErrs, update: update}
 }
 
 // reload reads the settings and digests them with the sources and the exporter files. When the
@@ -95,7 +107,8 @@ func (e *engine) reload(ctx context.Context) error {
 	}
 	e.files.Store(&files)
 	addFiles(h, read, s.Sources)
-	exporterDigest := digestOf(read, exporterFiles(s.Exporter))
+	addFiles(h, read, eventSources(s))
+	exporterDigest := digestOf(read, exporterFiles(s))
 	h.Write([]byte(exporterDigest))
 	d := hex.EncodeToString(h.Sum(nil))
 	if d == r.digest {
@@ -118,10 +131,15 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 	} else {
 		r.loader.SetFiles(s.Sources)
 	}
-	res := r.loader.Load()
-	r.recordLoad(logger, res)
+	if r.events == nil {
+		r.events = sources.NewEventLoader(read, eventSources(s), r.cfg.Sensitive)
+	} else {
+		r.events.SetFiles(eventSources(s))
+	}
+	res, events := r.loader.Load(), r.events.Load()
+	r.recordLoad(logger, slices.Concat(res.Status, events.Status))
 
-	same := cur != nil && res.Hash == cur.result.Hash && reflect.DeepEqual(s, cur.settings)
+	same := cur != nil && res.Hash == cur.result.Hash && events.Hash == cur.events.Hash && reflect.DeepEqual(s, cur.settings)
 	if same && exporterDigest == cur.exporterDigest {
 		return nil
 	}
@@ -130,7 +148,7 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 		c := *cur
 		next = &c
 	} else {
-		next = r.define(s, res)
+		next = r.define(s, res, events)
 	}
 	next.exporterDigest = exporterDigest
 	if err := e.apply(ctx, cur, next); err != nil {
@@ -153,9 +171,9 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 }
 
 // recordLoad counts and logs the outcome of each source and drops the series of the sources gone.
-func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
+func (r *replanner) recordLoad(logger log.Logger, statuses []sources.Status) {
 	keep := map[string]bool{r.cfg.Name(): true}
-	for _, st := range res.Status {
+	for _, st := range statuses {
 		keep[st.Source] = true
 		r.stats.ConfigLoad(st.Source, loadOutcome(st.Outcome), len(st.Duplicates))
 		switch st.Outcome {
@@ -198,24 +216,31 @@ func Definitions(cfg Config, s settings.Settings, res sources.Result) []queries.
 	return defs
 }
 
-// define builds the configuration of s and res.
-func (r *replanner) define(s settings.Settings, res sources.Result) *configuration {
-	defs := Definitions(r.cfg, s, res)
-	return &configuration{settings: s, result: res, defs: defs}
+// EventDefinitions defines the event queries of ev; a source cfg marks sensitive gets a definition that quotes no value.
+func EventDefinitions(cfg Config, ev sources.EventResult) []events.Definition {
+	defs := make([]events.Definition, 0, len(ev.Entries))
+	for _, e := range ev.Entries {
+		defs = append(defs, events.Define(e.Key, e.Query, queries.Options{Sensitive: cfg.Sensitive(e.Source)}))
+	}
+	return defs
+}
+
+// define builds the configuration of s, res and the event queries ev.
+func (r *replanner) define(s settings.Settings, res sources.Result, ev sources.EventResult) *configuration {
+	return &configuration{
+		settings: s, result: res, events: ev, defs: Definitions(r.cfg, s, res), eventDefs: EventDefinitions(r.cfg, ev),
+	}
 }
 
 // commit logs the warnings of next and makes it the configuration in force.
 func (r *replanner) commit(logger log.Logger, next *configuration) {
 	keys := make([]string, 0, len(next.defs))
 	for i := range next.defs {
-		d, source := &next.defs[i], next.result.Entries[i].Source
-		keys = append(keys, d.Key)
-		for _, w := range d.Warnings {
-			logger.Warning("query definition", "query", d.Key, "source", source, "warning", w)
-		}
-		if d.Disabled != "" {
-			logger.Warning("query disabled", "query", d.Key, "source", source, "reason", d.Disabled)
-		}
+		keys = append(keys, next.defs[i].Key)
+		logDefinition(logger, &next.defs[i], next.result.Entries[i].Source)
+	}
+	for i := range next.eventDefs {
+		logDefinition(logger, &next.eventDefs[i].Definition, next.events.Entries[i].Source)
 	}
 	for _, w := range next.settings.Warnings(keys) {
 		logger.Warning("settings", "warning", w)
@@ -225,6 +250,16 @@ func (r *replanner) commit(logger log.Logger, next *configuration) {
 	r.generation++
 	r.stats.ConfigGeneration(r.generation, next.result.Hash)
 	logger.Info("configuration applied", "generation", r.generation, "hash", next.result.Hash, "queries", len(next.defs))
+}
+
+// logDefinition logs the warnings of d, from source, and why it is disabled.
+func logDefinition(logger log.Logger, d *queries.Definition, source string) {
+	for _, w := range d.Warnings {
+		logger.Warning("query definition", "query", d.Key, "source", source, "warning", w)
+	}
+	if d.Disabled != "" {
+		logger.Warning("query disabled", "query", d.Key, "source", source, "reason", d.Disabled)
+	}
 }
 
 // setFacts records the facts of a round and replans when they changed.
@@ -254,54 +289,63 @@ func (r *replanner) replan(ctx context.Context) {
 	if r.current == nil || r.facts == nil {
 		return
 	}
-	r.publish(ctx, planner.Build(r.current.defs, r.current.settings, *r.facts))
+	c := r.current
+	r.publish(ctx, planner.Build(c.defs, c.settings, *r.facts), planner.BuildEvents(c.eventDefs, c.settings, *r.facts))
 }
 
 // idle drops the configuration in force and hands the scheduler an empty plan.
 func (r *replanner) idle(ctx context.Context) {
-	r.current, r.facts, r.skipped, r.loader = nil, nil, nil, nil
-	r.publish(ctx, planner.Plan{})
+	r.current, r.facts, r.skipped, r.loader, r.events = nil, nil, nil, nil, nil
+	r.publish(ctx, planner.Plan{}, planner.Plan{})
 }
 
 // refuse drops the facts in force and hands the scheduler an empty plan; the next good round replans.
 func (r *replanner) refuse(ctx context.Context) {
 	r.facts, r.skipped = nil, nil
-	r.publish(ctx, planner.Plan{})
+	r.publish(ctx, planner.Plan{}, planner.Plan{})
 }
 
-// publish makes p the plan: it drops the snapshot entries, self-metrics and failures p no longer has
-// and hands p to the scheduler.
-func (r *replanner) publish(ctx context.Context, p planner.Plan) {
+// publish makes p the plan and ev the event plan: it drops the snapshot entries, self-metrics, failures and
+// window states the plans no longer have and hands both plans to the scheduler.
+func (r *replanner) publish(ctx context.Context, p, ev planner.Plan) {
+	r.setPlanned(p, ev)
+
+	logger := log.FromContext(ctx)
+	for _, s := range p.Skips {
+		logger.Debug("query not planned", "query", s.Query, "database", s.Database, "reason", s.Reason)
+	}
+	logger.Info("plan updated", "jobs", len(p.Jobs), "skipped", len(p.Skips), "eventJobs", len(ev.Jobs), "eventSkipped", len(ev.Skips))
+	r.update(planner.Plan{Jobs: slices.Concat(p.Jobs, ev.Jobs)})
+}
+
+// setPlanned makes p and ev the planned jobs and drops what they no longer have, while no result is written.
+func (r *replanner) setPlanned(p, ev planner.Plan) {
 	planned := make(map[snapshot.Key]string, len(p.Jobs))
 	keep := make(map[selfmetrics.QueryDatabase]bool, len(p.Jobs))
 	for _, j := range p.Jobs {
 		planned[snapshot.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
 		keep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
 	}
-	sensitive := map[string]bool{}
+	eventPlanned := make(map[events.Key]string, len(ev.Jobs))
+	eventKeep := make(map[selfmetrics.QueryDatabase]bool, len(ev.Jobs))
+	for _, j := range ev.Jobs {
+		eventPlanned[events.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
+		eventKeep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
+	}
+	sensitive, eventSensitive := map[string]bool{}, map[string]bool{}
 	if r.current != nil {
 		for _, e := range r.current.result.Entries {
-			if r.cfg.Sensitive(e.Source) {
-				sensitive[e.Key] = true
-			}
+			sensitive[e.Key] = sensitive[e.Key] || r.cfg.Sensitive(e.Source)
+		}
+		for _, e := range r.current.events.Entries {
+			eventSensitive[e.Key] = eventSensitive[e.Key] || r.cfg.Sensitive(e.Source)
 		}
 	}
 
-	r.setPlanned(p, planned, sensitive, keep)
-
-	logger := log.FromContext(ctx)
-	for _, s := range p.Skips {
-		logger.Debug("query not planned", "query", s.Query, "database", s.Database, "reason", s.Reason)
-	}
-	logger.Info("plan updated", "jobs", len(p.Jobs), "skipped", len(p.Skips))
-	r.update(p)
-}
-
-// setPlanned makes planned the planned jobs and drops what p no longer has, while no result is written.
-func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, sensitive map[string]bool, keep map[selfmetrics.QueryDatabase]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.planned, r.sensitive = planned, sensitive
+	r.eventPlanned, r.eventSensitive = eventPlanned, eventSensitive
 	for _, j := range p.Jobs {
 		r.stats.QueryInterval(j.Query, j.Interval)
 	}
@@ -310,11 +354,17 @@ func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, 
 		return ok && fp == fingerprint
 	})
 	r.stats.Retain(keep)
+	r.stats.RetainEvents(eventKeep)
 	r.stats.Series(r.store.Series())
 	r.errs.retain(func(k snapshot.Key) bool {
 		_, ok := planned[k]
 		return ok
 	})
+	r.eventErrs.retain(func(k snapshot.Key) bool {
+		_, ok := eventPlanned[events.Key(k)]
+		return ok
+	})
+	r.windows.Plan(eventPlanned)
 }
 
 // whilePlanned calls fn, with whether job's source is sensitive, if job is in the plan with its fingerprint,
@@ -327,16 +377,38 @@ func (r *replanner) whilePlanned(job planner.Job, fn func(sensitive bool)) {
 	}
 }
 
-// watchedFiles lists every file the settings name that the engine reads.
-func watchedFiles(s settings.Settings) []string {
-	files := append([]string{}, s.Sources...)
-	files = append(files, s.Postgres.PasswordFile)
-	return uniqueFiles(append(files, exporterFiles(s.Exporter)...))
+// whileEventPlanned is whilePlanned for the event job job.
+func (r *replanner) whileEventPlanned(job planner.Job, fn func(sensitive bool)) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if fp, ok := r.eventPlanned[events.Key{Query: job.Query, Database: job.Database}]; ok && fp == job.Fingerprint {
+		fn(r.eventSensitive[job.Query])
+	}
 }
 
-// exporterFiles lists the files the exporter reads.
-func exporterFiles(e settings.Exporter) []string {
-	return uniqueFiles([]string{e.HeadersFile, e.TLS.CAFile, e.TLS.CertFile, e.TLS.KeyFile})
+// watchedFiles lists every file the settings name that the engine reads.
+func watchedFiles(s settings.Settings) []string {
+	files := slices.Concat(s.Sources, eventSources(s))
+	files = append(files, s.Postgres.PasswordFile)
+	return uniqueFiles(append(files, exporterFiles(s)...))
+}
+
+// eventSources lists the event query files of s, in load order.
+func eventSources(s settings.Settings) []string {
+	if s.Events == nil {
+		return nil
+	}
+	return s.Events.Sources
+}
+
+// exporterFiles lists the files the exporter and the events exporter read.
+func exporterFiles(s settings.Settings) []string {
+	e := s.Exporter
+	files := []string{e.HeadersFile, e.TLS.CAFile, e.TLS.CertFile, e.TLS.KeyFile}
+	if s.Events != nil {
+		files = append(files, s.Events.HeadersFile)
+	}
+	return uniqueFiles(files)
 }
 
 // uniqueFiles drops empty names and repeats, keeping the order.

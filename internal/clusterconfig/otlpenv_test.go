@@ -1,6 +1,7 @@
 package clusterconfig_test
 
 import (
+	"regexp"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -239,5 +240,91 @@ var _ = Describe("OTEL_EXPORTER_OTLP_* keys", func() {
 				Expect(m).NotTo(ContainSubstring(secret))
 			}
 		}
+	})
+})
+
+var _ = Describe("logs keys", func() {
+	const (
+		envLogsEndpoint = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
+		envHeaders      = "OTEL_EXPORTER_OTLP_HEADERS"
+		envLogsHeaders  = "OTEL_EXPORTER_OTLP_LOGS_HEADERS"
+	)
+
+	It("uses OTEL_EXPORTER_OTLP_LOGS_ENDPOINT as is", func() {
+		in := withEvents(withEnv(nil, map[string]string{
+			envLogsEndpoint: "https://c:4318/custom/logs", envMetricsEndpoint: "https://c:4318/custom/metrics",
+		}))
+		in.Exporter.Spec.Exporter.Endpoint = ""
+		s := mustBuild(in)
+		Expect(s.Events.Endpoint).To(Equal("https://c:4318/custom/logs"))
+		Expect(s.Exporter.Endpoint).To(Equal("https://c:4318/custom/metrics"))
+	})
+
+	It("appends /v1/logs to OTEL_EXPORTER_OTLP_ENDPOINT over http/protobuf", func() {
+		in := withEvents(withEnv(nil, map[string]string{envEndpoint: "https://c:4318"}))
+		in.Exporter.Spec.Exporter.Endpoint = ""
+		s := mustBuild(in)
+		Expect(s.Events.Endpoint).To(Equal("https://c:4318/v1/logs"))
+		Expect(s.Exporter.Endpoint).To(Equal("https://c:4318/v1/metrics"))
+	})
+
+	It("lets OTEL_EXPORTER_OTLP_LOGS_HEADERS win over OTEL_EXPORTER_OTLP_HEADERS for events", func() {
+		s := mustBuild(withEvents(withEnv(nil, map[string]string{envHeaders: "a=1", envLogsHeaders: "b=2"})))
+		Expect(s.Events.HeadersFile).To(Equal("secret/envsecret/" + envLogsHeaders))
+		Expect(s.Exporter.HeadersFile).To(Equal("secret/envsecret/" + envHeaders))
+	})
+
+	It("leaves the events headers unchanged with OTEL_EXPORTER_OTLP_METRICS_HEADERS", func() {
+		s := mustBuild(withEvents(withEnv(nil, map[string]string{envHeaders: "a=1", "OTEL_EXPORTER_OTLP_METRICS_HEADERS": "c=3"})))
+		Expect(s.Events.HeadersFile).To(Equal("secret/envsecret/" + envHeaders))
+		Expect(s.Exporter.HeadersFile).To(Equal("secret/envsecret/OTEL_EXPORTER_OTLP_METRICS_HEADERS"))
+	})
+
+	It("lets OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, _COMPRESSION and _TIMEOUT win for events only", func() {
+		in := withEvents(withEnv(map[string]string{
+			"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":    "grpc",
+			"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none",
+			"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT":     "3000",
+			"OTEL_EXPORTER_OTLP_TIMEOUT":          "8000",
+		}, nil))
+		s := mustBuild(in)
+		Expect(s.Events.Protocol).To(Equal("grpc"))
+		Expect(s.Events.Endpoint).To(Equal("http://c:4318"))
+		Expect(s.Events.Compression).To(Equal("none"))
+		Expect(s.Events.Timeout).To(Equal(3 * time.Second))
+		Expect(s.Exporter.Protocol).To(Equal("http/protobuf"))
+		Expect(s.Exporter.Compression).To(Equal("gzip"))
+		Expect(s.Exporter.Timeout).To(Equal(8 * time.Second))
+	})
+
+	It("rejects OTEL_EXPORTER_OTLP_LOGS_TIMEOUT=6000 with exportInterval 10s, naming the key and not its value", func() {
+		in := withEvents(withEnv(nil, map[string]string{"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT": "6000"}))
+		in.Exporter.Spec.Events.ExportInterval = dur(10 * time.Second)
+		_, _, err := clusterconfig.Build(in)
+		Expect(err).To(MatchError(ContainSubstring("OTEL_EXPORTER_OTLP_LOGS_TIMEOUT: ")))
+		Expect(err.Error()).NotTo(ContainSubstring("6000"))
+		Expect(err.Error()).NotTo(ContainSubstring("6s"))
+	})
+
+	It("rejects the LOGS_ forms of the TLS keys and of headers in the ConfigMap, once each", func() {
+		_, _, err := clusterconfig.Build(withEvents(withEnv(map[string]string{
+			"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE": "/ca.pem", envLogsHeaders: "a=secret-value-xyz", envHeaders: "b=1",
+		}, nil)))
+		Expect(err).To(MatchError(ContainSubstring("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE: not supported")))
+		Expect(err).To(MatchError(ContainSubstring(envLogsHeaders + ": headers are credentials")))
+		Expect(regexp.MustCompile(envHeaders+": ").FindAllString(err.Error(), -1)).To(HaveLen(1))
+		Expect(err.Error()).NotTo(ContainSubstring("secret-value-xyz"))
+	})
+
+	It("reports a generic key error once with events on", func() {
+		in := withEvents(withEnv(nil, map[string]string{envEndpoint: "ftp://c"}))
+		in.Exporter.Spec.Exporter.Endpoint = ""
+		_, _, err := clusterconfig.Build(in)
+		Expect(regexp.MustCompile(envEndpoint+": ").FindAllString(err.Error(), -1)).To(HaveLen(1))
+	})
+
+	It("ignores the LOGS_ keys while spec.events lists no query set", func() {
+		_, _, err := clusterconfig.Build(withEnv(nil, map[string]string{"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT": "60000"}))
+		Expect(err).NotTo(HaveOccurred())
 	})
 })

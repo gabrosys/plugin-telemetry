@@ -7,6 +7,7 @@ Targets are judged on the kubelet's working set, because the kernel's OOM kill a
 | Sidecar with CNPG's default queries on one database every 30s: working set | at most 40 MiB, no restart | at most 18.3 MiB |
 | The same: CPU | mean at most 10m | mean 0.7m |
 | Sidecar at `maxSeriesTotal` 50000 (48415 series) | below its memory limit, no OOM kill, no restart, no export error | at most 73.4 MiB under the 96Mi limit, 0 restarts |
+| Sidecar at `maxSeriesTotal` 50000 with a full event queue (`maxQueuedBytes`) and `maxConnections` event runs at `maxBytesPerRun` | below its memory limit, no OOM kill, no restart | not measured yet |
 | Plugin replica with 1000 Clusters cached | at most 64 MiB; a replacement replica starts with no restart or OOM kill and settles at most 64 MiB | at most 58.6 MiB; a replacement replica at most 57.5 MiB |
 | API load of the sidecars' watches | measured | 6 open watches per sidecar in the measured setup: one informer per watched object (the Cluster, the exporter, `cnpg-default-monitoring`, one queries Secret, one `MetricQuerySet`) and the kubelet's watch on the token Secret volume; about 38 WATCH requests an hour per sidecar |
 
@@ -23,7 +24,8 @@ The plugin container requests 10m CPU and 64Mi memory and is limited to 128Mi me
 - connections, by the global cap `maxConnections` ([engine.md](engine.md#execution));
 - series, by the per-query cap;
 - snapshot size, by `maxSeriesTotal`;
-- export size, by the maximum batch size.
+- export size, by the maximum batch size;
+- event memory, by `maxQueuedBytes`, twice `maxBytesPerRun` per run in flight and `maxOverlapHashes`, with record sizes that cover each record's memory ([events.md](events.md#bounds)).
 
 ## Scale
 

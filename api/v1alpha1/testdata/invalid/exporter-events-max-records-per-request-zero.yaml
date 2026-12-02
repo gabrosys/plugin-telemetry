@@ -1,0 +1,11 @@
+# want: spec.events.maxRecordsPerRequest in body should be greater than or equal to 1
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    maxRecordsPerRequest: 0

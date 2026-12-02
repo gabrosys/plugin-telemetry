@@ -14,6 +14,10 @@ exporters:
     path: /out/metrics.jsonl
     format: json
     flush_interval: 1s
+  file/logs:
+    path: /out/logs.jsonl
+    format: json
+    flush_interval: 1s
   debug:
     verbosity: basic
 
@@ -23,3 +27,7 @@ service:
       receivers: [otlp]
       processors: [memory_limiter]
       exporters: [file, debug]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [file/logs, debug]

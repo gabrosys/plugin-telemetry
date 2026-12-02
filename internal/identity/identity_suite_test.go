@@ -25,10 +25,11 @@ func newCluster() *apiv1.Cluster {
 
 func refs() clusterconfig.Refs {
 	return clusterconfig.Refs{
-		Cluster:    "pg",
-		Exporter:   "default",
-		ConfigMaps: []string{"cnpg-default-monitoring", "collector-ca"},
-		Secrets:    []string{"collector-headers"},
-		QuerySets:  []string{"core", "extra"},
+		Cluster:        "pg",
+		Exporter:       "default",
+		ConfigMaps:     []string{"cnpg-default-monitoring", "collector-ca"},
+		Secrets:        []string{"collector-headers"},
+		QuerySets:      []string{"core", "extra"},
+		EventQuerySets: []string{"audit"},
 	}
 }

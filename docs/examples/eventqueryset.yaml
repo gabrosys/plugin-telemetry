@@ -1,0 +1,23 @@
+# Sends each new session of every instance as an event. It reads pg_stat_activity, which the
+# monitoring role can read through pg_monitor. Apply it in the Cluster's namespace and list it in
+# the TelemetryExporter's spec.events.querySets.
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: session-events
+spec:
+  queries:
+    new_sessions:
+      # $1 and $2 are the window's bounds, both timestamptz. The statement text in the query column
+      # can hold secrets, so it is left out.
+      query: |
+        SELECT pid, usename, application_name, client_addr, backend_type, backend_start
+        FROM pg_stat_activity
+        WHERE backend_start >= $1 AND backend_start < $2
+      timestampColumn: backend_start
+      interval: 30s
+      # A session can show in the view a moment after it starts.
+      tolerance: 5s
+      # Each instance has its own sessions.
+      instances: all
+      name: postgresql.session.start

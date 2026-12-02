@@ -1,4 +1,4 @@
-{{- /* Copyright 2020 Elasticsearch B.V. Copied from elastic/crd-ref-docs v0.3.0 templates/markdown (Apache-2.0). Changed: an alias renders its underlying type with markdownRenderType, so a map is not a dead link; no Default column; blank lines trimmed. */ -}}
+{{- /* Copyright 2020 Elasticsearch B.V. Copied from elastic/crd-ref-docs v0.3.0 templates/markdown (Apache-2.0). Changed: an alias renders its underlying type with markdownRenderType, so a map is not a dead link; no Default column; blank lines trimmed; a number in exponent form prints as an integer. */ -}}
 {{- define "type" -}}
 {{- $type := . -}}
 {{- if markdownShouldRenderType $type }}
@@ -27,7 +27,7 @@ _Appears in:_
 | `kind` _string_ | `{{ $type.GVK.Kind }}` | |
 {{ end -}}
 {{ range $type.Members -}}
-| `{{ .Name  }}` _{{ markdownRenderType .Type }}_ | {{ template "type_members" . }} | {{ range .Validation -}} {{ markdownRenderFieldDoc . }} <br />{{ end }} |
+| `{{ .Name  }}` _{{ markdownRenderType .Type }}_ | {{ template "type_members" . }} | {{ range .Validation -}} {{ if regexMatch "^[A-Za-z]+: [0-9.]+e\\+[0-9]+$" . }}{{ $v := splitList ": " . }}{{ index $v 0 }}: {{ index $v 1 | float64 | printf "%.0f" }}{{ else }}{{ markdownRenderFieldDoc . }}{{ end }} <br />{{ end }} |
 {{ end -}}
 {{ end }}
 {{- if $type.EnumValues }}

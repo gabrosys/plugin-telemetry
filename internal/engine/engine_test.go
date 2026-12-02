@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
@@ -29,6 +30,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/version"
+	testfixture "github.com/gabrosys/plugin-telemetry/test/fixture"
 	"github.com/gabrosys/plugin-telemetry/test/otlptest"
 )
 
@@ -808,3 +810,177 @@ var _ = Describe("A superuser session role", func() {
 		Expect(connections).To(BeZero())
 	})
 })
+
+// eventMetrics are the self-metrics of the event queries and their export.
+var eventMetrics = []string{
+	"cnpg_otel_event_runs_total",
+	"cnpg_otel_event_last_success_timestamp_seconds",
+	"cnpg_otel_event_records_total",
+	"cnpg_otel_event_records_dropped_total",
+	"cnpg_otel_event_queue_bytes",
+	"cnpg_otel_event_overlap_unkept_total",
+	"otel.sdk.exporter.log.exported",
+	"cnpg_otel_last_event_export_success_timestamp_seconds",
+}
+
+// eventQueries is an EventQuerySet's spec.queries holding keys, each run every second.
+func eventQueries(keys ...string) string {
+	entries := make([]string, 0, len(keys))
+	for _, k := range keys {
+		entries = append(entries, fmt.Sprintf(
+			`%q:{"query":"SELECT $1::timestamptz AS ts WHERE $2::timestamptz IS NOT NULL","timestampColumn":"ts","interval":"1s","tolerance":"1s"}`, k))
+	}
+	return "{" + strings.Join(entries, ",") + "}"
+}
+
+// eventsSettings is fastSettings with the event queries of /mem/events.yaml, exported every second.
+func eventsSettings(endpoint string) string {
+	return fastSettings(endpoint) + fmt.Sprintf(`events:
+  endpoint: %s/v1/logs
+  exportInterval: 1s
+  sources: [/mem/events.yaml]
+`, endpoint)
+}
+
+// eventPointsOf returns the points of the cnpg_otel_event_* metrics in req whose query attribute is query.
+func eventPointsOf(req otlptest.Request, query string) []point {
+	var out []point
+	for _, name := range eventMetrics {
+		for _, p := range requestPoints(req, name) {
+			if p.attrs["query"] == query {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// metricRequests returns the metrics requests among reqs.
+func metricRequests(reqs []otlptest.Request) []otlptest.Request {
+	var out []otlptest.Request
+	for _, r := range reqs {
+		if r.Metrics != nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+var _ = Describe("Event query self-metrics", func() {
+	It("event exporter series stop when events are removed", func(ctx SpecContext) {
+		exporterMetrics := []string{
+			"cnpg_otel_event_queue_bytes",
+			"otel.sdk.exporter.log.exported",
+			"cnpg_otel_last_event_export_success_timestamp_seconds",
+		}
+		before, after, err := engine.EventExporterMetricsAfterRemoval(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(before).To(ContainElements(exporterMetrics))
+		for _, name := range exporterMetrics {
+			Expect(after).NotTo(ContainElement(name))
+		}
+	})
+
+	It("a run that loaded the removed events export queues nothing", func(ctx SpecContext) {
+		queued, after, err := engine.EventQueueMetricsAfterRemoval(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(queued).To(BeFalse())
+		Expect(after).NotTo(ContainElement("cnpg_otel_event_queue_bytes"))
+	})
+
+	It("event series stop", func() {
+		h := run(func(url string) *memConfig {
+			files := httpFiles()
+			files["/mem/events.yaml"] = eventQueries("kept", "gone")
+			return newMemConfig(eventsSettings(url), files)
+		}, primary)
+		lastHas := func(query string) bool {
+			reqs := metricRequests(h.requests())
+			return len(reqs) > 0 && len(eventPointsOf(reqs[len(reqs)-1], query)) > 0
+		}
+		h.advance(func() bool { return lastHas("gone") && lastHas("kept") })
+
+		h.cfg.set(func() { h.cfg.files["/mem/events.yaml"] = eventQueries("kept") })
+		h.reload()
+		// An export the reload's clock steps started is received before the count is taken.
+		Eventually(func() bool {
+			n := len(h.requests())
+			time.Sleep(200 * time.Millisecond)
+			return len(h.requests()) == n
+		}).Should(BeTrue())
+		since := len(metricRequests(h.requests()))
+		h.advance(func() bool { return len(metricRequests(h.requests())) > since })
+
+		next := metricRequests(h.requests())[since]
+		Expect(eventPointsOf(next, "gone")).To(BeEmpty())
+		Expect(eventPointsOf(next, "kept")).NotTo(BeEmpty())
+	})
+
+	It("no events", func() {
+		count, restore := engine.CountEventBuilds()
+		DeferCleanup(restore)
+		h := run(func(url string) *memConfig { return newMemConfig(fastSettings(url), httpFiles()) }, primary)
+		h.advance(func() bool { return len(h.requests()) >= 3 })
+
+		exporters, pipelines, loops := count()
+		Expect([]int{exporters, pipelines, loops}).To(Equal([]int{0, 0, 0}))
+		Expect(metricNames(h.srv)).To(ContainElements("cnpg_otel_exports_total", "cnpg_otel_query_runs_total"))
+		for _, name := range eventMetrics {
+			Expect(metricNames(h.srv)).NotTo(ContainElement(name))
+		}
+		for _, req := range h.requests() {
+			Expect(req.Logs).To(BeNil())
+		}
+		got := exportShape(metricRequests(h.requests()))
+		Expect(string(got)).To(Equal(string(testfixture.Golden(GinkgoTB(), "testdata", "no-events.golden.txt", got))))
+	})
+})
+
+// exportShape returns one line per resource attribute key set, scope, and metric with its type and the
+// attribute keys of one of its points in reqs, sorted and without duplicates.
+func exportShape(reqs []otlptest.Request) []byte {
+	keys := func(kvs []*commonpb.KeyValue) string {
+		out := make([]string, 0, len(kvs))
+		for _, kv := range kvs {
+			out = append(out, kv.GetKey())
+		}
+		slices.Sort(out)
+		return "{" + strings.Join(out, ",") + "}"
+	}
+	seen := map[string]bool{}
+	for _, req := range reqs {
+		for _, rm := range req.Metrics.GetResourceMetrics() {
+			seen["resource "+keys(rm.GetResource().GetAttributes())] = true
+			for _, sm := range rm.GetScopeMetrics() {
+				seen["scope "+sm.GetScope().GetName()] = true
+				for _, m := range sm.GetMetrics() {
+					var kind string
+					var attrs [][]*commonpb.KeyValue
+					switch {
+					case m.GetGauge() != nil:
+						kind = "gauge"
+						for _, dp := range m.GetGauge().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					case m.GetSum() != nil:
+						kind = "sum"
+						for _, dp := range m.GetSum().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					case m.GetHistogram() != nil:
+						kind = "histogram"
+						for _, dp := range m.GetHistogram().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					default:
+						kind = "other"
+					}
+					for _, a := range attrs {
+						seen[m.GetName()+" "+kind+" "+keys(a)] = true
+					}
+				}
+			}
+		}
+	}
+	return []byte(strings.Join(slices.Sorted(maps.Keys(seen)), "\n") + "\n")
+}

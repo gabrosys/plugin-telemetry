@@ -1,0 +1,12 @@
+# want: spec.events.limits.maxRowsPerRun in body should be less than or equal to 100000
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    limits:
+      maxRowsPerRun: 100001

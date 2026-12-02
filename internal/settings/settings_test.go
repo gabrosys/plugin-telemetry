@@ -399,3 +399,151 @@ var _ = Describe("exclusions", func() {
 		Expect(s.ExcludedDatabase("app")).To(BeFalse())
 	})
 })
+
+var _ = Describe("events defaults", func() {
+	It("loads the defaults for an events block with only sources and endpoint", func() {
+		s := mustLoad("events.yaml")
+		dir, err := filepath.Abs("testdata")
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(s.Events).To(Equal(&settings.Events{
+			Sources:              []string{filepath.Join(dir, "events/audit.yaml")},
+			Endpoint:             "http://collector:4318/v1/logs",
+			ExportInterval:       10 * time.Second,
+			MaxRecordsPerRequest: 1000,
+			Limits: settings.EventLimits{
+				MaxRowsPerRun:    10000,
+				MaxBytesPerRun:   1048576,
+				MaxRecordBytes:   65536,
+				MaxQueuedBytes:   4194304,
+				MaxOverlapHashes: 50000,
+			},
+			Protocol:    "http/protobuf",
+			Compression: "gzip",
+			Timeout:     5 * time.Second,
+		}))
+	})
+
+	It("has no events without an events block", func() {
+		Expect(mustLoad("minimal.yaml").Events).To(BeNil())
+	})
+
+	It("keeps an explicit maxOverlapHashes of 0 and takes the exporter's connection settings", func() {
+		s, err := settings.Parse([]byte(`cluster: c
+exporter:
+  endpoint: https://x/v1/metrics
+  protocol: grpc
+  compression: none
+  headersFile: h
+  timeout: 4s
+events:
+  endpoint: https://x
+  exportInterval: 8s
+  limits:
+    maxOverlapHashes: 0
+`), "/etc/x")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Events.Limits.MaxOverlapHashes).To(BeZero())
+		Expect(s.Events.Protocol).To(Equal("grpc"))
+		Expect(s.Events.Compression).To(Equal("none"))
+		Expect(s.Events.HeadersFile).To(Equal("/etc/x/h"))
+		Expect(s.Events.Timeout).To(Equal(4 * time.Second))
+	})
+})
+
+var _ = Describe("events validation", func() {
+	DescribeTable("rejects one past each bound, naming the path",
+		func(mutate func(*settings.Events), path string) {
+			s := mustLoad("events.yaml")
+			Expect(s.Validate()).To(Succeed())
+
+			mutate(s.Events)
+
+			Expect(s.Validate()).To(MatchError(ContainSubstring(path + ": ")))
+		},
+		Entry("17 sources", func(e *settings.Events) {
+			e.Sources = nil
+			for i := range 17 {
+				e.Sources = append(e.Sources, fmt.Sprintf("/s%d", i))
+			}
+		}, "events.sources"),
+		Entry("exportInterval 999ms", func(e *settings.Events) { e.ExportInterval = 999 * time.Millisecond }, "events.exportInterval"),
+		Entry("maxRecordsPerRequest 0", func(e *settings.Events) { e.MaxRecordsPerRequest = 0 }, "events.maxRecordsPerRequest"),
+		Entry("maxRecordsPerRequest 10001", func(e *settings.Events) { e.MaxRecordsPerRequest = 10001 }, "events.maxRecordsPerRequest"),
+		Entry("maxRowsPerRun 0", func(e *settings.Events) { e.Limits.MaxRowsPerRun = 0 }, "events.limits.maxRowsPerRun"),
+		Entry("maxRowsPerRun 100001", func(e *settings.Events) { e.Limits.MaxRowsPerRun = 100001 }, "events.limits.maxRowsPerRun"),
+		Entry("maxBytesPerRun 65535", func(e *settings.Events) { e.Limits.MaxBytesPerRun = 65535 }, "events.limits.maxBytesPerRun"),
+		Entry("maxBytesPerRun 16777217", func(e *settings.Events) {
+			e.Limits.MaxBytesPerRun = 16777217
+		}, "events.limits.maxBytesPerRun"),
+		Entry("maxRecordBytes 1023", func(e *settings.Events) { e.Limits.MaxRecordBytes = 1023 }, "events.limits.maxRecordBytes"),
+		Entry("maxRecordBytes above maxBytesPerRun", func(e *settings.Events) {
+			e.Limits.MaxRecordBytes = e.Limits.MaxBytesPerRun + 1
+		}, "events.limits.maxRecordBytes"),
+		Entry("maxQueuedBytes 65535", func(e *settings.Events) { e.Limits.MaxQueuedBytes = 65535 }, "events.limits.maxQueuedBytes"),
+		Entry("maxQueuedBytes 67108865", func(e *settings.Events) {
+			e.Limits.MaxQueuedBytes = 67108865
+		}, "events.limits.maxQueuedBytes"),
+		Entry("maxOverlapHashes -1", func(e *settings.Events) { e.Limits.MaxOverlapHashes = -1 }, "events.limits.maxOverlapHashes"),
+		Entry("maxOverlapHashes 1000001", func(e *settings.Events) {
+			e.Limits.MaxOverlapHashes = 1000001
+		}, "events.limits.maxOverlapHashes"),
+		Entry("an endpoint with user info", func(e *settings.Events) { e.Endpoint = "http://user:pw@x/v1/logs" }, "events.endpoint"),
+		Entry("a timeout above half exportInterval", func(e *settings.Events) { e.Timeout = 5*time.Second + 1 }, "exporter.timeout"),
+	)
+
+	It("accepts each bound", func() {
+		s := mustLoad("events.yaml")
+		e := s.Events
+		e.Sources = nil
+		for i := range 16 {
+			e.Sources = append(e.Sources, fmt.Sprintf("/s%d", i))
+		}
+		e.ExportInterval, e.Timeout = time.Second, 500*time.Millisecond
+		e.MaxRecordsPerRequest = 10000
+		e.Limits = settings.EventLimits{
+			MaxRowsPerRun: 100000, MaxBytesPerRun: 16777216, MaxRecordBytes: 16777216, MaxQueuedBytes: 67108864, MaxOverlapHashes: 1000000,
+		}
+		Expect(s.Validate()).To(Succeed())
+
+		e.MaxRecordsPerRequest = 1
+		e.Limits = settings.EventLimits{MaxRowsPerRun: 1, MaxBytesPerRun: 65536, MaxRecordBytes: 1024, MaxQueuedBytes: 65536}
+		Expect(s.Validate()).To(Succeed())
+	})
+
+	It("never echoes the user info of a rejected events endpoint", func() {
+		s := mustLoad("events.yaml")
+		s.Events.Endpoint = "https://user:secret@x/v1/logs"
+		Expect(s.Validate()).To(MatchError(ContainSubstring("events.endpoint")))
+		Expect(s.Validate().Error()).NotTo(ContainSubstring("secret"))
+	})
+
+	It("rejects a sources list without endpoint", func() {
+		_, err := settings.Parse([]byte("cluster: c\nexporter:\n  endpoint: http://x\nevents:\n  sources: [a.yaml]\n"), "/")
+		Expect(err).To(MatchError(ContainSubstring("events.endpoint: must not be empty")))
+	})
+
+	It("rejects an exporter timeout above half exportInterval", func() {
+		_, err := settings.Parse([]byte(
+			"cluster: c\nexporter:\n  endpoint: http://x\n  timeout: 6s\nevents:\n  endpoint: http://x/v1/logs\n"), "/")
+		Expect(err).To(MatchError(ContainSubstring("exporter.timeout: for events, must be above 0 and at most half of the export interval (5s), got 6s")))
+	})
+
+	It("reports every violation in one error, each naming its path", func() {
+		s := mustLoad("events.yaml")
+		s.Events.Endpoint = ""
+		s.Events.ExportInterval = 0
+		s.Events.MaxRecordsPerRequest = 0
+		s.Events.Limits.MaxQueuedBytes = 0
+		s.Events.Limits.MaxOverlapHashes = -1
+
+		err := s.Validate()
+
+		for _, path := range []string{
+			"events.endpoint: ", "events.exportInterval: ", "exporter.timeout: ", "events.maxRecordsPerRequest: ",
+			"events.limits.maxQueuedBytes: ", "events.limits.maxOverlapHashes: ",
+		} {
+			Expect(err).To(MatchError(ContainSubstring(path)))
+		}
+	})
+})

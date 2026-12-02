@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -125,7 +126,7 @@ var _ = Describe("the plugin ClusterRole", func() {
 			rule{APIGroups: []string{"postgresql.cnpg.io"}, Resources: []string{"clusters"}, Verbs: readOnly},
 			rule{
 				APIGroups: []string{"telemetry.gabrosys.github.io"},
-				Resources: []string{"telemetryexporters", "metricquerysets"}, Verbs: readOnly,
+				Resources: []string{"telemetryexporters", "metricquerysets", "eventquerysets"}, Verbs: readOnly,
 			},
 			rule{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: readOnly},
 			rule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: readWrite},
@@ -143,6 +144,19 @@ var _ = Describe("the plugin ClusterRole", func() {
 			Expect(r.Verbs).NotTo(ContainElements("*"))
 			Expect(r.Resources).NotTo(ContainElements("*"))
 		}
+	})
+
+	It("grants get, list and watch on eventquerysets and nothing more on it", func() {
+		var verbs []string
+		for _, r := range role.Rules {
+			if slices.Contains(r.Resources, "eventquerysets") {
+				Expect(r.APIGroups).To(Equal([]string{"telemetry.gabrosys.github.io"}))
+				Expect(r.ResourceNames).To(BeEmpty())
+				verbs = append(verbs, r.Verbs...)
+			}
+		}
+
+		Expect(verbs).To(ConsistOf("get", "list", "watch"))
 	})
 
 	It("holds one ClusterRole, and none grants serviceaccounts/token, escalate, bind or *", func() {

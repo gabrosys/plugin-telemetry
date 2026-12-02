@@ -1,0 +1,12 @@
+# want: exporter.timeout times 2 must not exceed events.exportInterval, which is 10s when not set
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+    timeout: 6s
+  events:
+    querySets: [audit-events]

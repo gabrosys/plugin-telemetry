@@ -36,6 +36,7 @@ func TestEngine(t *testing.T) {
 const (
 	collectorConfig = "/etc/otelcol/e2e.yaml"
 	collectorOutput = "/out/metrics.jsonl"
+	collectorLogs   = "/out/logs.jsonl"
 	collectorPort   = "4318/tcp"
 
 	podName   = "e2e-1"
@@ -51,6 +52,8 @@ var (
 	pgServer *pgtest.Postgres
 	otelcol  *collector
 	proc     *engineProcess
+	// engineBin is the binary under test, from ENGINE_BIN.
+	engineBin string
 	// configDir holds engine.yaml, its query sources and the password file; configRoot opens it.
 	configDir  string
 	configRoot *os.Root
@@ -82,15 +85,21 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	DeferCleanup(configRoot.Close)
 	writeFile("default-queries.yaml", string(fixture.Read(GinkgoTB(), "testdata", "default-queries.yaml")))
 	writeFile("extra.yaml", "")
+	writeFile("events.yaml", string(fixture.Read(GinkgoTB(), "testdata", "events.yaml")))
+	for _, stmt := range eventTableSQL {
+		Expect(pgServer.ExecIn(ctx, eventDatabase, stmt)).To(Succeed())
+	}
 	writeFile("engine.yaml", renderEngineConfig(engineConfig{
 		PostgresHost: pgServer.Host,
 		PostgresPort: pgServer.Port,
 		PostgresUser: pgtest.MonitorUser,
 		PasswordFile: pgServer.MonitorConfig(configDir).PasswordFile,
 		Endpoint:     otelcol.endpoint,
+		LogsEndpoint: otelcol.logsEndpoint,
 	}))
 
-	proc, err = startEngine(ctx, env["ENGINE_BIN"], filepath.Join(configDir, "engine.yaml"))
+	engineBin = env["ENGINE_BIN"]
+	proc, err = startEngine(ctx, engineBin, filepath.Join(configDir, "engine.yaml"))
 	Expect(err).NotTo(HaveOccurred())
 }, NodeTimeout(5*time.Minute))
 
@@ -117,6 +126,7 @@ type engineConfig struct {
 	PostgresUser string
 	PasswordFile string
 	Endpoint     string
+	LogsEndpoint string
 }
 
 func renderEngineConfig(c engineConfig) string {
@@ -128,11 +138,12 @@ func renderEngineConfig(c engineConfig) string {
 	return b.String()
 }
 
-// collector is the OpenTelemetry Collector container and the lines read from its file exporter.
+// collector is the OpenTelemetry Collector container and the lines read from its file exporters.
 type collector struct {
-	container *testcontainers.DockerContainer
-	endpoint  string // the OTLP/HTTP metrics URL
-	lines     otlp.Lines
+	container    *testcontainers.DockerContainer
+	endpoint     string // the OTLP/HTTP metrics URL
+	logsEndpoint string // the OTLP/HTTP logs URL
+	lines        otlp.Lines
 }
 
 func startCollector(ctx context.Context, image string) (*collector, error) {
@@ -148,6 +159,11 @@ func startCollector(ctx context.Context, image string) (*collector, error) {
 			testcontainers.ContainerFile{
 				Reader:            strings.NewReader(""),
 				ContainerFilePath: collectorOutput,
+				FileMode:          0o666,
+			},
+			testcontainers.ContainerFile{
+				Reader:            strings.NewReader(""),
+				ContainerFilePath: collectorLogs,
 				FileMode:          0o666,
 			},
 		),
@@ -167,23 +183,33 @@ func startCollector(ctx context.Context, image string) (*collector, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("get the collector port: %w", err), pgtest.Terminate(ctx, c))
 	}
-	return &collector{container: c, endpoint: "http://" + host + ":" + strconv.Itoa(int(port.Num())) + "/v1/metrics"}, nil
+	base := "http://" + host + ":" + strconv.Itoa(int(port.Num()))
+	return &collector{container: c, endpoint: base + "/v1/metrics", logsEndpoint: base + "/v1/logs"}, nil
 }
 
-// read copies the collector's output file and returns every line decoded so far.
+// read copies the collector's metrics file and returns every line decoded so far.
 func (c *collector) read(ctx context.Context) ([]otlp.Line, error) {
-	rc, err := c.container.CopyFileFromContainer(ctx, collectorOutput)
+	data, err := c.copyFile(ctx, collectorOutput)
 	if err != nil {
-		return nil, fmt.Errorf("copy %s: %w", collectorOutput, err)
-	}
-	data, readErr := io.ReadAll(rc)
-	if err := errors.Join(readErr, rc.Close()); err != nil {
-		return nil, fmt.Errorf("read %s: %w", collectorOutput, err)
+		return nil, err
 	}
 	if err := c.lines.Update(data); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", collectorOutput, err)
 	}
 	return c.lines.All(), nil
+}
+
+// copyFile returns the content of the container file at path.
+func (c *collector) copyFile(ctx context.Context, path string) ([]byte, error) {
+	rc, err := c.container.CopyFileFromContainer(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("copy %s: %w", path, err)
+	}
+	data, readErr := io.ReadAll(rc)
+	if err := errors.Join(readErr, rc.Close()); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
 }
 
 // exported returns every line the collector has written, for a polled function; it stops the poll

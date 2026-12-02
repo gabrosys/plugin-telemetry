@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"encoding/json"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -10,8 +11,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
 	"github.com/gabrosys/plugin-telemetry/internal/identity"
+	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
@@ -29,6 +32,35 @@ var _ = Describe("Desired", func() {
 		Expect(string(got)).To(Equal(string(fixture.Golden(GinkgoTB(), "testdata", goldenFile, got))))
 	})
 
+	It("grants get, list, watch on eventquerysets named by spec.events.querySets, and follows a list change", func() {
+		e := &v1alpha1.TelemetryExporter{}
+		e.Spec.Events.QuerySets = []string{"jobs", "audit"}
+		eventSets := func() []rbacv1.PolicyRule {
+			objs, err := identity.Desired(newCluster(), clusterconfig.References(newCluster(), podpatch.Params{}, e))
+			Expect(err).NotTo(HaveOccurred())
+			var out []rbacv1.PolicyRule
+			for _, rule := range objs.Role.Rules {
+				if slices.Contains(rule.Resources, "eventquerysets") {
+					out = append(out, rule)
+				}
+			}
+			return out
+		}
+
+		Expect(eventSets()).To(Equal([]rbacv1.PolicyRule{{
+			APIGroups:     []string{"telemetry.gabrosys.github.io"},
+			Resources:     []string{"eventquerysets"},
+			ResourceNames: []string{"audit", "jobs"},
+			Verbs:         []string{"get", "list", "watch"},
+		}}))
+
+		e.Spec.Events.QuerySets = []string{"other"}
+		Expect(eventSets()).To(ConsistOf(HaveField("ResourceNames", []string{"other"})))
+
+		e.Spec.Events.QuerySets = nil
+		Expect(eventSets()).To(BeEmpty())
+	})
+
 	It("never emits a rule with empty resourceNames, and omits kinds with no names", func() {
 		r := clusterconfig.Refs{Cluster: "pg", Exporter: "default", Secrets: []string{"s"}}
 		objs, err := identity.Desired(newCluster(), r)
@@ -44,7 +76,7 @@ var _ = Describe("Desired", func() {
 	})
 
 	It("drops empty names for every kind", func() {
-		r := clusterconfig.Refs{Secrets: []string{""}, ConfigMaps: []string{"", "a"}, QuerySets: []string{""}}
+		r := clusterconfig.Refs{Secrets: []string{""}, ConfigMaps: []string{"", "a"}, QuerySets: []string{""}, EventQuerySets: []string{""}}
 		objs, err := identity.Desired(newCluster(), r)
 		Expect(err).NotTo(HaveOccurred())
 

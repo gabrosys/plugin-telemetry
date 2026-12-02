@@ -27,7 +27,13 @@ type RunFunc func(ctx context.Context, job planner.Job)
 // SkipFunc reports that missed runs of job fell due while a run was in progress.
 type SkipFunc func(job planner.Job, missed int)
 
-type jobKey struct{ query, database string }
+// jobKey names a job; an event query and a metric query may share a key.
+type jobKey struct {
+	query, database string
+	event           bool
+}
+
+func keyOf(j planner.Job) jobKey { return jobKey{j.Query, j.Database, j.Event != nil} }
 
 type entry struct {
 	job planner.Job
@@ -81,7 +87,7 @@ func (s *Scheduler) Update(p planner.Plan) {
 		if j.Interval <= 0 {
 			continue
 		}
-		k := jobKey{j.Query, j.Database}
+		k := keyOf(j)
 		if old, ok := s.jobs[k]; ok && old.job.Interval == j.Interval && old.job.Fingerprint == j.Fingerprint {
 			old.job = j
 			next[k] = old
@@ -240,7 +246,7 @@ func (s *Scheduler) exit(db string) {
 func (s *Scheduler) reschedule(e *entry, due, start, end time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.jobs[jobKey{e.job.Query, e.job.Database}] != e {
+	if s.jobs[keyOf(e.job)] != e {
 		return 0
 	}
 	interval := e.job.Interval

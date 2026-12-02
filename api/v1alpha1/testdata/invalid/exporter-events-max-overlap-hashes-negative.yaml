@@ -1,0 +1,12 @@
+# want: spec.events.limits.maxOverlapHashes in body should be greater than or equal to 0
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    limits:
+      maxOverlapHashes: -1

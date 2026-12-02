@@ -15,7 +15,8 @@ type TelemetryExporter struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec holds the exporter settings. The endpoint is required: set spec.exporter.endpoint, or put
-	// OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT in envFrom.
+	// OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and for events
+	// OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, in envFrom.
 	Spec TelemetryExporterSpec `json:"spec"`
 }
 
@@ -28,10 +29,11 @@ type TelemetryExporterList struct {
 	Items           []TelemetryExporter `json:"items"`
 }
 
-// TelemetryExporterSpec holds the OTLP connection, the resource attributes and the metrics settings.
+// TelemetryExporterSpec holds the OTLP connection, the resource attributes, and the metrics and events settings.
 //
 // +kubebuilder:validation:XValidation:rule="(has(self.envFrom) && (has(self.envFrom.configMap) || has(self.envFrom.secret))) || (has(self.exporter) && has(self.exporter.endpoint))",message="set exporter.endpoint or envFrom"
 // +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || (has(self.metrics) && has(self.metrics.interval) && !self.metrics.interval.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics) && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds() : 30000)",message="exporter.timeout times 2 must not exceed metrics.interval, which is 30s when not set"
+// +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || !has(self.events) || !has(self.events.querySets) || size(self.events.querySets) == 0 || (has(self.events.exportInterval) && !self.events.exportInterval.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.events.exportInterval) ? duration(self.events.exportInterval).getMilliseconds() : 10000)",message="exporter.timeout times 2 must not exceed events.exportInterval, which is 10s when not set"
 type TelemetryExporterSpec struct {
 	// Exporter is the OTLP connection.
 	//
@@ -42,10 +44,12 @@ type TelemetryExporterSpec struct {
 	// The sidecar reads the ENDPOINT, PROTOCOL, COMPRESSION, TIMEOUT (in milliseconds) and HEADERS keys
 	// of OTEL_EXPORTER_OTLP_, where `OTEL_EXPORTER_OTLP_METRICS_<NAME>` wins over `OTEL_EXPORTER_OTLP_<NAME>`,
 	// and OTEL_RESOURCE_ATTRIBUTES. A Secret key wins over the same ConfigMap key, and a field of
-	// spec.exporter wins over both. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is used as given.
-	// OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics appended when the protocol is http/protobuf. HEADERS
-	// and METRICS_HEADERS must be in the Secret, and the key in the ConfigMap is rejected. The keys
-	// CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are rejected: use spec.exporter.tls.
+	// spec.exporter wins over both. For events, `OTEL_EXPORTER_OTLP_LOGS_<NAME>` takes the place of the
+	// METRICS_ form. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and OTEL_EXPORTER_OTLP_LOGS_ENDPOINT are used as
+	// given. OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics, or v1/logs for events, appended when the
+	// protocol is http/protobuf. HEADERS, METRICS_HEADERS and LOGS_HEADERS must be in the Secret, and
+	// the key in the ConfigMap is rejected. The keys CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are
+	// rejected: use spec.exporter.tls.
 	// OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE other than
 	// cumulative and OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION other than
 	// explicit_bucket_histogram are rejected. INSECURE is ignored with a warning, because the endpoint
@@ -81,6 +85,11 @@ type TelemetryExporterSpec struct {
 	//
 	// +optional
 	Metrics MetricsSpec `json:"metrics,omitempty"`
+
+	// Events holds the events settings.
+	//
+	// +optional
+	Events EventsSpec `json:"events,omitempty"`
 }
 
 // OTLPExporter is the OTLP connection.
@@ -97,8 +106,9 @@ type OTLPExporter struct {
 	Protocol string `json:"protocol,omitempty"`
 
 	// Endpoint is the URL of the collector, such as https://collector:4318. An http:// endpoint is
-	// plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it. It has a
-	// host, and no user info, query or fragment. When empty, the ENDPOINT key of envFrom is used.
+	// plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it, and
+	// v1/logs for events. It has a host, and no user info, query or fragment. When empty, the ENDPOINT
+	// key of envFrom is used.
 	//
 	// +kubebuilder:validation:MaxLength=2048
 	// +optional
@@ -111,8 +121,9 @@ type OTLPExporter struct {
 	Compression string `json:"compression,omitempty"`
 
 	// Timeout is the time one export attempt may take, such as 10s. It must be at least 1s and at most
-	// half of spec.metrics.interval, which is 30s when not set. When empty, the TIMEOUT key of envFrom is used,
-	// else the lower of 10s and half the interval.
+	// half of spec.metrics.interval, which is 30s when not set. When spec.events.querySets is set, it is
+	// also at most half of spec.events.exportInterval, which is 10s when not set. When empty, the TIMEOUT
+	// key of envFrom is used, else the lower of 10s and half of each signal's export interval.
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
@@ -419,4 +430,76 @@ type Exclude struct {
 	// +listType=set
 	// +optional
 	Databases []string `json:"databases,omitempty"`
+}
+
+// EventsSpec holds the events settings.
+type EventsSpec struct {
+	// QuerySets lists the EventQuerySet names in this namespace to load. On a repeated key the later set wins.
+	//
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +listType=set
+	// +optional
+	QuerySets []string `json:"querySets,omitempty"`
+
+	// ExportInterval is how often queued events are exported, such as 10s. At least 1s. The default is 10s.
+	//
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="exportInterval must be a Go duration, such as 10s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="exportInterval must be at least 1s"
+	// +optional
+	ExportInterval *metav1.Duration `json:"exportInterval,omitempty"`
+
+	// MaxRecordsPerRequest caps the events in one export request. The default is 1000.
+	//
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10000
+	// +optional
+	MaxRecordsPerRequest *int32 `json:"maxRecordsPerRequest,omitempty"`
+
+	// Limits bounds the rows and bytes the event queries may hold. A limit left out keeps its default.
+	//
+	// +optional
+	Limits EventLimits `json:"limits,omitempty"`
+}
+
+// EventLimits bounds the rows and bytes the event queries may hold. A limit left out keeps its default.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.maxRecordBytes) || self.maxRecordBytes <= (has(self.maxBytesPerRun) ? self.maxBytesPerRun : 1048576)",fieldPath=".maxRecordBytes",message="maxRecordBytes must not exceed maxBytesPerRun, which is 1048576 when not set"
+type EventLimits struct {
+	// MaxRowsPerRun is the most rows one run reads; past it the run sends what it read. The default is 10000.
+	//
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100000
+	// +optional
+	MaxRowsPerRun *int32 `json:"maxRowsPerRun,omitempty"`
+
+	// MaxBytesPerRun is the most record bytes one run sends, counted as the memory the records hold. The default is 1048576.
+	//
+	// +kubebuilder:validation:Minimum=65536
+	// +kubebuilder:validation:Maximum=16777216
+	// +optional
+	MaxBytesPerRun *int32 `json:"maxBytesPerRun,omitempty"`
+
+	// MaxRecordBytes is the largest record, in bytes of JSON, up to maxBytesPerRun. The default is 65536.
+	//
+	// +kubebuilder:validation:Minimum=1024
+	// +optional
+	MaxRecordBytes *int32 `json:"maxRecordBytes,omitempty"`
+
+	// MaxQueuedBytes is the most record bytes waiting for export, counted as the memory the records hold. The default is 4194304.
+	//
+	// +kubebuilder:validation:Minimum=65536
+	// +kubebuilder:validation:Maximum=67108864
+	// +optional
+	MaxQueuedBytes *int32 `json:"maxQueuedBytes,omitempty"`
+
+	// MaxOverlapHashes is the most row hashes all queries keep to skip rows read twice. The default is 50000.
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1000000
+	// +optional
+	MaxOverlapHashes *int32 `json:"maxOverlapHashes,omitempty"`
 }

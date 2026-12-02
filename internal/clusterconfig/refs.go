@@ -18,10 +18,13 @@ func SecretFile(name, key string) string { return "secret/" + name + "/" + key }
 // QuerySetFile is the virtual file name of a MetricQuerySet.
 func QuerySetFile(name string) string { return "metricqueryset/" + name }
 
+// EventQuerySetFile is the virtual file name of an EventQuerySet.
+func EventQuerySetFile(name string) string { return "eventqueryset/" + name }
+
 // Refs are the objects a Cluster's sidecar reads: what it watches, and what its Role grants.
 type Refs struct {
-	Cluster, Exporter              string
-	ConfigMaps, Secrets, QuerySets []string // sorted, unique, never empty strings
+	Cluster, Exporter                              string
+	ConfigMaps, Secrets, QuerySets, EventQuerySets []string // sorted, unique, never empty strings
 }
 
 // References lists them. e is nil when the exporter is missing: then Refs holds only the Cluster,
@@ -32,7 +35,7 @@ func References(c *apiv1.Cluster, p podpatch.Params, e *v1alpha1.TelemetryExport
 		r.Exporter = podpatch.DefaultExporter
 	}
 
-	var configMaps, secrets, querySets []string
+	var configMaps, secrets, querySets, eventQuerySets []string
 	if monitoringEnabled(monitoringFlag(e)) && c.Spec.Monitoring != nil {
 		for _, ref := range c.Spec.Monitoring.CustomQueriesConfigMap {
 			configMaps = append(configMaps, ref.Name)
@@ -47,6 +50,7 @@ func References(c *apiv1.Cluster, p podpatch.Params, e *v1alpha1.TelemetryExport
 
 	if e != nil {
 		querySets = append(querySets, e.Spec.Metrics.QuerySets...)
+		eventQuerySets = append(eventQuerySets, e.Spec.Events.QuerySets...)
 		x := e.Spec.Exporter
 		if x.Headers != nil {
 			secrets = append(secrets, x.Headers.Name)
@@ -75,6 +79,7 @@ func References(c *apiv1.Cluster, p podpatch.Params, e *v1alpha1.TelemetryExport
 	}
 
 	r.ConfigMaps, r.Secrets, r.QuerySets = names(configMaps), names(secrets), names(querySets)
+	r.EventQuerySets = names(eventQuerySets)
 	return r
 }
 

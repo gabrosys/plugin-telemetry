@@ -4,17 +4,21 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel/attribute"
 	"go.yaml.in/yaml/v4"
 	"k8s.io/utils/clock"
 
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
@@ -28,10 +32,12 @@ const absent = "-"
 
 // config is a loaded configuration: the settings, the merged sources and their definitions.
 type config struct {
-	read     sources.ReadFile
-	settings settings.Settings
-	result   sources.Result
-	defs     []queries.Definition // in the order of result.Entries
+	read      sources.ReadFile
+	settings  settings.Settings
+	result    sources.Result
+	defs      []queries.Definition // in the order of result.Entries
+	events    sources.EventResult
+	eventDefs []events.Definition // in the order of events.Entries
 }
 
 func loadConfig(cfg engine.Config) (*config, error) {
@@ -40,8 +46,21 @@ func loadConfig(cfg engine.Config) (*config, error) {
 		return nil, fmt.Errorf("load settings: %w", err)
 	}
 	res := sources.NewLoader(cfg.ReadFile, s.Sources, cfg.Sensitive).Load()
+	var eventFiles []string
+	if s.Events != nil {
+		eventFiles = s.Events.Sources
+	}
+	ev := sources.NewEventLoader(cfg.ReadFile, eventFiles, cfg.Sensitive).Load()
 
-	return &config{read: cfg.ReadFile, settings: s, result: res, defs: engine.Definitions(cfg, s, res)}, nil
+	return &config{
+		read: cfg.ReadFile, settings: s, result: res, defs: engine.Definitions(cfg, s, res),
+		events: ev, eventDefs: engine.EventDefinitions(cfg, ev),
+	}, nil
+}
+
+// statuses lists the load outcome of every metric and event query source.
+func (c *config) statuses() []sources.Status {
+	return slices.Concat(c.result.Status, c.events.Status)
 }
 
 func (c *config) keys() []string {
@@ -100,7 +119,7 @@ func validate(ctx context.Context, w io.Writer, open func(context.Context) (engi
 		return fmt.Errorf("the configuration has %d error(s)", errCount)
 	}
 
-	for _, st := range c.result.Status {
+	for _, st := range c.statuses() {
 		if st.Outcome == sources.OutcomeOK {
 			continue
 		}
@@ -112,17 +131,25 @@ func validate(ctx context.Context, w io.Writer, open func(context.Context) (engi
 			return err
 		}
 	}
-	for i := range c.defs {
-		d, source := &c.defs[i], c.result.Entries[i].Source
+	definition := func(d *queries.Definition, source string) error {
 		for _, warning := range d.Warnings {
 			if err := report("warning", source, d.Key, warning); err != nil {
 				return err
 			}
 		}
 		if d.Disabled != "" {
-			if err := report("warning", source, d.Key, "disabled: "+d.Disabled); err != nil {
-				return err
-			}
+			return report("warning", source, d.Key, "disabled: "+d.Disabled)
+		}
+		return nil
+	}
+	for i := range c.defs {
+		if err := definition(&c.defs[i], c.result.Entries[i].Source); err != nil {
+			return err
+		}
+	}
+	for i := range c.eventDefs {
+		if err := definition(&c.eventDefs[i].Definition, c.events.Entries[i].Source); err != nil {
+			return err
 		}
 	}
 	for _, warning := range c.settings.Warnings(c.keys()) {
@@ -183,13 +210,16 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 	defer pool.Close()
 
 	plan := planner.Build(c.defs, c.settings, facts)
+	eventPlan := planner.BuildEvents(c.eventDefs, c.settings, facts)
 	exec := executor.New(pool, c.settings.Limits, clock.RealClock{})
 
 	var (
 		samples []queries.Sample
+		records []events.Record
+		drops   []string
 		failed  []string
 	)
-	for _, st := range c.result.Status {
+	for _, st := range c.statuses() {
 		if st.Outcome != sources.OutcomeOK {
 			failed = append(failed, fmt.Sprintf("%s: %v", st.Source, st.Err))
 		}
@@ -206,14 +236,44 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 		}
 		samples = append(samples, res.Samples...)
 	}
+	// A fresh window state makes each event run a first run.
+	var windows events.Windows
+	planned := make(map[events.Key]string, len(eventPlan.Jobs))
+	for _, job := range eventPlan.Jobs {
+		planned[events.Key{Query: job.Query, Database: job.Database}] = job.Fingerprint
+	}
+	windows.Plan(planned)
+	for _, job := range eventPlan.Jobs {
+		res := exec.RunEvent(ctx, job, &windows, c.settings.Events.Limits)
+		if res.Event != nil {
+			records = append(records, res.Event.Records...)
+			if l := dropLine(res.Event.Dropped); l != "" {
+				drops = append(drops, job.Query+" "+job.Database+" dropped "+l)
+			}
+		}
+		if res.Outcome != selfmetrics.OutcomeOK {
+			msg := string(res.Outcome)
+			if res.Err != nil {
+				msg = fmt.Sprintf("%s: %v", res.Outcome, res.Err)
+			}
+			failed = append(failed, fmt.Sprintf("event %s %s: %s", job.Query, job.Database, msg))
+		}
+	}
 
 	var b strings.Builder
 	for _, l := range formatSamples(samples) {
 		b.WriteString(l + "\n")
 	}
+	b.WriteString("# events\n")
+	for _, l := range slices.Concat(formatRecords(records), drops) {
+		b.WriteString(l + "\n")
+	}
 	b.WriteString("# skipped\n")
 	for _, s := range plan.Skips {
 		b.WriteString(skipLine(s) + "\n")
+	}
+	for _, s := range eventPlan.Skips {
+		b.WriteString("event " + skipLine(s) + "\n")
 	}
 	b.WriteString("# errors\n")
 	for _, f := range failed {
@@ -276,6 +336,48 @@ func formatSamples(samples []queries.Sample) []string {
 	return out
 }
 
+// dropLine renders the non-zero counts of dropped as reason=count, sorted by reason; "" when none.
+func dropLine(dropped map[events.DropReason]int) string {
+	var parts []string
+	for _, reason := range slices.Sorted(maps.Keys(dropped)) {
+		if n := dropped[reason]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s=%d", reason, n))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// formatRecords renders records as `event_name{attribute="value"} timestamp body` lines sorted by event
+// name and attributes, in run order within each; the body is its OpenTelemetry JSON form.
+func formatRecords(records []events.Record) []string {
+	type rendered struct{ name, attributes, line string }
+	items := make([]rendered, 0, len(records))
+	for i := range records {
+		r := &records[i].Record
+		var pairs []string
+		r.WalkAttributes(func(kv attribute.KeyValue) bool {
+			pairs = append(pairs, string(kv.Key)+"="+strconv.Quote(kv.Value.String()))
+			return true
+		})
+		attributes := strings.Join(pairs, ",")
+		line := fmt.Sprintf("%s{%s} %s %s", r.EventName(), attributes, r.Timestamp().Format(time.RFC3339Nano), r.Body().String())
+		items = append(items, rendered{name: r.EventName(), attributes: attributes, line: line})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].name != items[j].name {
+			return items[i].name < items[j].name
+		}
+		return items[i].attributes < items[j].attributes
+	})
+
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.line)
+	}
+
+	return out
+}
+
 func labelPairs(labels []queries.Label) []string {
 	pairs := make([]string, 0, len(labels))
 	for _, l := range labels {
@@ -312,6 +414,10 @@ func printConfig(ctx context.Context, w io.Writer, open func(context.Context) (e
 		pool.Close()
 		b.WriteString("# plan\n")
 		b.WriteString(livePlan(planner.Build(c.defs, c.settings, facts)))
+		if c.settings.Events != nil {
+			b.WriteString("# event plan\n")
+			b.WriteString(livePlan(planner.BuildEvents(c.eventDefs, c.settings, facts)))
+		}
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return fmt.Errorf("write configuration: %w", err)
@@ -331,7 +437,7 @@ func describe(c *config) (string, error) {
 	b.Write(raw)
 
 	b.WriteString("# sources\n")
-	for _, st := range c.result.Status {
+	for _, st := range c.statuses() {
 		if st.Outcome == sources.OutcomeOK {
 			fmt.Fprintf(&b, "ok %s\n", st.Source)
 			continue

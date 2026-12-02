@@ -51,7 +51,8 @@ spec:
           spec:
             description: |-
               Spec holds the exporter settings. The endpoint is required: set spec.exporter.endpoint, or put
-              OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT in envFrom.
+              OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and for events
+              OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, in envFrom.
             properties:
               envFrom:
                 description: |-
@@ -59,10 +60,12 @@ spec:
                   The sidecar reads the ENDPOINT, PROTOCOL, COMPRESSION, TIMEOUT (in milliseconds) and HEADERS keys
                   of OTEL_EXPORTER_OTLP_, where `OTEL_EXPORTER_OTLP_METRICS_<NAME>` wins over `OTEL_EXPORTER_OTLP_<NAME>`,
                   and OTEL_RESOURCE_ATTRIBUTES. A Secret key wins over the same ConfigMap key, and a field of
-                  spec.exporter wins over both. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is used as given.
-                  OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics appended when the protocol is http/protobuf. HEADERS
-                  and METRICS_HEADERS must be in the Secret, and the key in the ConfigMap is rejected. The keys
-                  CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are rejected: use spec.exporter.tls.
+                  spec.exporter wins over both. For events, `OTEL_EXPORTER_OTLP_LOGS_<NAME>` takes the place of the
+                  METRICS_ form. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and OTEL_EXPORTER_OTLP_LOGS_ENDPOINT are used as
+                  given. OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics, or v1/logs for events, appended when the
+                  protocol is http/protobuf. HEADERS, METRICS_HEADERS and LOGS_HEADERS must be in the Secret, and
+                  the key in the ConfigMap is rejected. The keys CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are
+                  rejected: use spec.exporter.tls.
                   OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE other than
                   cumulative and OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION other than
                   explicit_bucket_histogram are rejected. INSECURE is ignored with a warning, because the endpoint
@@ -93,6 +96,86 @@ spec:
                 x-kubernetes-validations:
                 - message: set at least one of configMap or secret
                   rule: has(self.configMap) || has(self.secret)
+              events:
+                description: Events holds the events settings.
+                properties:
+                  exportInterval:
+                    description: ExportInterval is how often queued events are exported,
+                      such as 10s. At least 1s. The default is 10s.
+                    maxLength: 32
+                    type: string
+                    x-kubernetes-validations:
+                    - message: exportInterval must be a Go duration, such as 10s,
+                        1m30s or 500ms
+                      rule: self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')
+                    - message: exportInterval must be at least 1s
+                      rule: '!self.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                        || duration(self) >= duration(''1s'')'
+                  limits:
+                    description: Limits bounds the rows and bytes the event queries
+                      may hold. A limit left out keeps its default.
+                    properties:
+                      maxBytesPerRun:
+                        description: MaxBytesPerRun is the most record bytes one run
+                          sends, counted as the memory the records hold. The default
+                          is 1048576.
+                        format: int32
+                        maximum: 16777216
+                        minimum: 65536
+                        type: integer
+                      maxOverlapHashes:
+                        description: MaxOverlapHashes is the most row hashes all queries
+                          keep to skip rows read twice. The default is 50000.
+                        format: int32
+                        maximum: 1000000
+                        minimum: 0
+                        type: integer
+                      maxQueuedBytes:
+                        description: MaxQueuedBytes is the most record bytes waiting
+                          for export, counted as the memory the records hold. The
+                          default is 4194304.
+                        format: int32
+                        maximum: 67108864
+                        minimum: 65536
+                        type: integer
+                      maxRecordBytes:
+                        description: MaxRecordBytes is the largest record, in bytes
+                          of JSON, up to maxBytesPerRun. The default is 65536.
+                        format: int32
+                        minimum: 1024
+                        type: integer
+                      maxRowsPerRun:
+                        description: MaxRowsPerRun is the most rows one run reads;
+                          past it the run sends what it read. The default is 10000.
+                        format: int32
+                        maximum: 100000
+                        minimum: 1
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - fieldPath: .maxRecordBytes
+                      message: maxRecordBytes must not exceed maxBytesPerRun, which
+                        is 1048576 when not set
+                      rule: '!has(self.maxRecordBytes) || self.maxRecordBytes <= (has(self.maxBytesPerRun)
+                        ? self.maxBytesPerRun : 1048576)'
+                  maxRecordsPerRequest:
+                    description: MaxRecordsPerRequest caps the events in one export
+                      request. The default is 1000.
+                    format: int32
+                    maximum: 10000
+                    minimum: 1
+                    type: integer
+                  querySets:
+                    description: QuerySets lists the EventQuerySet names in this namespace
+                      to load. On a repeated key the later set wins.
+                    items:
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
               exporter:
                 description: Exporter is the OTLP connection.
                 properties:
@@ -106,8 +189,9 @@ spec:
                   endpoint:
                     description: |-
                       Endpoint is the URL of the collector, such as https://collector:4318. An http:// endpoint is
-                      plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it. It has a
-                      host, and no user info, query or fragment. When empty, the ENDPOINT key of envFrom is used.
+                      plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it, and
+                      v1/logs for events. It has a host, and no user info, query or fragment. When empty, the ENDPOINT
+                      key of envFrom is used.
                     maxLength: 2048
                     type: string
                   headers:
@@ -139,8 +223,9 @@ spec:
                   timeout:
                     description: |-
                       Timeout is the time one export attempt may take, such as 10s. It must be at least 1s and at most
-                      half of spec.metrics.interval, which is 30s when not set. When empty, the TIMEOUT key of envFrom is used,
-                      else the lower of 10s and half the interval.
+                      half of spec.metrics.interval, which is 30s when not set. When spec.events.querySets is set, it is
+                      also at most half of spec.events.exportInterval, which is 10s when not set. When empty, the TIMEOUT
+                      key of envFrom is used, else the lower of 10s and half of each signal's export interval.
                     maxLength: 32
                     type: string
                     x-kubernetes-validations:
@@ -504,6 +589,13 @@ spec:
                 || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics)
                 && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds()
                 : 30000)'
+            - message: exporter.timeout times 2 must not exceed events.exportInterval,
+                which is 10s when not set
+              rule: '!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$'')
+                || !has(self.events) || !has(self.events.querySets) || size(self.events.querySets)
+                == 0 || (has(self.events.exportInterval) && !self.events.exportInterval.matches(''^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$''))
+                || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.events.exportInterval)
+                ? duration(self.events.exportInterval).getMilliseconds() : 10000)'
         required:
         - spec
         type: object

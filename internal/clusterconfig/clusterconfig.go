@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
@@ -54,26 +55,19 @@ func Build(in Inputs) (settings.Settings, []string, error) {
 
 	spec := in.Exporter.Spec
 	warnings := applyMetrics(&s, in.Cluster, spec.Metrics)
-	applyExporter(&s.Exporter, spec.Exporter)
 
-	env := otlpEnv{configMap: in.EnvConfigMap}
+	env := otlpEnv{configMap: in.EnvConfigMap, prefix: envMetricsPrefix, path: metricsPath}
 	if spec.EnvFrom != nil && spec.EnvFrom.Secret != nil {
 		env.secret = in.EnvSecret
 		env.secretName = spec.EnvFrom.Secret.Name
 	}
-	envWarnings, envErrs := env.apply(&s.Exporter, spec.Exporter)
+	envWarnings, envErrs := env.complete(&s.Exporter, spec.Exporter)
 	warnings = append(warnings, envWarnings...)
 	errs = append(errs, envErrs...)
-	errs = append(errs, env.unsupported()...)
-	warnings = append(warnings, env.ignored()...)
-	if spec.Exporter.Headers == nil {
-		s.Exporter.HeadersFile = env.headersFile()
-	}
-	if s.Exporter.Protocol == settings.ProtocolHTTP && spec.Exporter.Endpoint != "" {
-		s.Exporter.Endpoint = SignalURL(spec.Exporter.Endpoint)
-	}
-	if s.Exporter.Timeout == 0 {
-		s.Exporter.Timeout = settings.DefaultExporterTimeout(s.Exporter.Interval)
+	if len(spec.Events.QuerySets) > 0 {
+		evWarnings, evErrs := applyEvents(&s, spec, env.forLogs())
+		warnings = appendNew(warnings, evWarnings)
+		errs = appendNew(errs, evErrs)
 	}
 
 	attrs, attrWarnings := resourceAttributes(in, env)
@@ -180,6 +174,40 @@ func applyMetrics(s *settings.Settings, c *apiv1.Cluster, m v1alpha1.MetricsSpec
 		s.Sources = append(s.Sources, QuerySetFile(name))
 	}
 	return warnings
+}
+
+// applyEvents sets s.Events from spec.events, and its exporter from spec.exporter and the LOGS_ keys of env.
+func applyEvents(s *settings.Settings, spec v1alpha1.TelemetryExporterSpec, env otlpEnv) ([]string, []error) {
+	ev, e := spec.Events, settings.DefaultEvents()
+	for _, name := range ev.QuerySets {
+		e.Sources = append(e.Sources, EventQuerySetFile(name))
+	}
+	if ev.ExportInterval != nil {
+		e.ExportInterval = ev.ExportInterval.Duration
+	}
+	setInt(&e.MaxRecordsPerRequest, ev.MaxRecordsPerRequest)
+	setInt(&e.Limits.MaxRowsPerRun, ev.Limits.MaxRowsPerRun)
+	setInt(&e.Limits.MaxBytesPerRun, ev.Limits.MaxBytesPerRun)
+	setInt(&e.Limits.MaxRecordBytes, ev.Limits.MaxRecordBytes)
+	setInt(&e.Limits.MaxQueuedBytes, ev.Limits.MaxQueuedBytes)
+	setInt(&e.Limits.MaxOverlapHashes, ev.Limits.MaxOverlapHashes)
+
+	x := settings.Defaults().Exporter
+	x.Interval = e.ExportInterval
+	warnings, errs := env.complete(&x, spec.Exporter)
+	e.Endpoint, e.Protocol, e.Compression, e.Timeout, e.HeadersFile = x.Endpoint, x.Protocol, x.Compression, x.Timeout, x.HeadersFile
+	s.Events = &e
+	return warnings, errs
+}
+
+// appendNew appends the items of add whose text dst lacks, so a key both signals read is reported once.
+func appendNew[T any](dst, add []T) []T {
+	for _, v := range add {
+		if !slices.ContainsFunc(dst, func(d T) bool { return fmt.Sprint(d) == fmt.Sprint(v) }) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
 }
 
 func setInt(dst *int, v *int32) {

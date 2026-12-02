@@ -36,6 +36,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/operator"
 	"github.com/gabrosys/plugin-telemetry/internal/preflight"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
+	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -1217,6 +1218,76 @@ func describeMode(m mode) {
 			Expect(podsExporting(lines(Default, ctx, edited), "cnpg_e2e_base_one")).To(ConsistOf(instanceNames(Default, ctx)))
 			noRollout(ctx)
 		}, SpecTimeout(6*time.Minute))
+
+		It("adding, editing and removing an EventQuerySet rolls no instance, and only the primary sends its events", func(ctx SpecContext) {
+			eventExport := settings.DefaultEvents().ExportInterval
+			// ours returns this Cluster's records of the set's query stamped at or after since.
+			ours := func(g Gomega, ctx context.Context, since time.Time) []eventRecord {
+				recs, err := collectorEvents(ctx, c, cfg)
+				g.Expect(err).NotTo(HaveOccurred())
+				var out []eventRecord
+				for _, r := range recs {
+					if r.Namespace == ns && r.Service == cname && r.Name == eventName && !r.Time.Before(since) {
+						out = append(out, r)
+					}
+				}
+
+				return out
+			}
+			// awaitVersion waits for eventRuns records of version since the time, then checks that all came from the primary.
+			awaitVersion := func(ctx SpecContext, version string, since time.Time) {
+				GinkgoHelper()
+
+				var recs []eventRecord
+				Eventually(func(g Gomega, ctx SpecContext) {
+					recs = ours(g, ctx, since)
+					n := 0
+					for _, r := range recs {
+						if r.Body["version"] == version {
+							n++
+						}
+					}
+					g.Expect(n).To(BeNumerically(">=", eventRuns), "records of version %s", version)
+				}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(specPoll).Should(Succeed())
+				want := primary(ctx).Name
+				for _, r := range recs {
+					Expect(r.Pod).To(Equal(want), "a record of version %s at %s", r.Body["version"], r.Time)
+				}
+			}
+
+			Expect(c.Create(ctx, eventQuerySet(ns, "eventqueryset.yaml"))).To(Succeed())
+			var exporter v1alpha1.TelemetryExporter
+			Expect(c.Get(ctx, key(exporterName), &exporter)).To(Succeed())
+			exporterPatch := client.MergeFrom(exporter.DeepCopy())
+			exporter.Spec.Events.QuerySets = []string{eventQuerySetName}
+			added := time.Now()
+			Expect(c.Patch(ctx, &exporter, exporterPatch)).To(Succeed())
+			awaitVersion(ctx, "one", added)
+			noRollout(ctx)
+
+			var set v1alpha1.EventQuerySet
+			Expect(c.Get(ctx, key(eventQuerySetName), &set)).To(Succeed())
+			setPatch := client.MergeFrom(set.DeepCopy())
+			set.Spec = eventQuerySet(ns, "eventqueryset-edited.yaml").Spec
+			edited := time.Now()
+			Expect(c.Patch(ctx, &set, setPatch)).To(Succeed())
+			awaitVersion(ctx, "two", edited)
+			noRollout(ctx)
+
+			Expect(c.Get(ctx, key(exporterName), &exporter)).To(Succeed())
+			exporterPatch = client.MergeFrom(exporter.DeepCopy())
+			exporter.Spec.Events.QuerySets = nil
+			removed := time.Now()
+			Expect(c.Patch(ctx, &exporter, exporterPatch)).To(Succeed())
+
+			// A run before the bound reaches the collector within a run and two export ticks after it.
+			Expect(framework.WaitUntil(ctx, removed.Add(eventStop+eventInterval+2*eventExport+specPoll))).To(Succeed())
+			Expect(ours(Default, ctx, removed.Add(eventStop))).To(BeEmpty(), "events stamped over %s after the set's removal", eventStop)
+			awaitMetric(ctx, "cnpg_e2e_base_one", removed.Add(eventStop), time.Minute)
+
+			Expect(c.Delete(ctx, &set)).To(Succeed())
+			noRollout(ctx)
+		}, SpecTimeout(10*time.Minute))
 
 		It("security: the sidecar can't log in as postgres and its token can't read the Cluster's Secrets", func(ctx SpecContext) {
 			for _, pod := range pods(Default, ctx) {

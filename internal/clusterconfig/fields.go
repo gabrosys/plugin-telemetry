@@ -17,6 +17,9 @@ var crdFields = []struct{ settings, crd string }{
 	{"groups", "spec.metrics.groups"},
 	{"limits", "spec.metrics.limits"},
 	{"exclude", "spec.metrics.exclude"},
+	{"events.sources", "spec.events.querySets"},
+	{"events.endpoint", "spec.exporter.endpoint for events"},
+	{"events", "spec.events"},
 }
 
 const (

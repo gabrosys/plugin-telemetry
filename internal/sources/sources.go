@@ -1,4 +1,5 @@
-// Package sources loads CloudNativePG custom-query files in CloudNativePG's order and watches them for changes.
+// Package sources loads CloudNativePG custom-query files in CloudNativePG's order, and event query files, and
+// watches them for changes.
 package sources
 
 import (
@@ -35,12 +36,15 @@ var ErrDenied = errors.New("permission denied")
 // one wrapping ErrDenied when the read is forbidden.
 type ReadFile func(name string) ([]byte, error)
 
-// Entry is one query after merging.
-type Entry struct {
+// EntryOf is one query after merging.
+type EntryOf[Q any] struct {
 	Key    string
 	Source string // "builtin" or the file path
-	Query  queries.UserQuery
+	Query  Q
 }
+
+// Entry is one metric query after merging.
+type Entry = EntryOf[queries.UserQuery]
 
 // Status is the outcome of loading one source.
 type Status struct {
@@ -51,33 +55,63 @@ type Status struct {
 	Duplicates    []string // keys this source overwrote from an earlier source, sorted
 }
 
-// Result is the merged view of all sources.
-type Result struct {
-	Entries []Entry  // merged, later sources overwrite earlier keys; sorted by Key
-	Status  []Status // one per source, in load order
-	Hash    string   // hex sha256 of the merged entries
+// ResultOf is the merged view of all sources.
+type ResultOf[Q any] struct {
+	Entries []EntryOf[Q] // merged, later sources overwrite earlier keys; sorted by Key
+	Status  []Status     // one per source, in load order
+	Hash    string       // hex sha256 of the merged entries
 }
 
-// Loader loads the built-in queries and the files, remembering each file's last good version.
-type Loader struct {
+// Result is the merged view of the metric query sources.
+type Result = ResultOf[queries.UserQuery]
+
+// EventResult is the merged view of the event query sources.
+type EventResult = ResultOf[EventQuery]
+
+// LoaderOf loads the built-in queries, if any, and the files, remembering each file's last good version.
+type LoaderOf[Q any] struct {
 	read      ReadFile
 	files     []string
 	sensitive func(name string) bool // nil: no source is sensitive
+	parse     func([]byte) (map[string]Q, error)
+	builtin   map[string]Q // loaded first as BuiltinSource unless nil
 
 	mu       sync.Mutex // guards previous
-	previous map[string]queries.UserQueries
+	previous map[string]map[string]Q
 }
+
+// Loader loads the metric query sources.
+type Loader = LoaderOf[queries.UserQuery]
+
+// EventLoader loads the event query sources.
+type EventLoader = LoaderOf[EventQuery]
 
 // NewLoader returns a Loader that reads files with read, in order after the built-in queries. A parse
 // error of a source for which sensitive returns true names the source and the line, and quotes none of
 // its content; a nil sensitive marks none.
 func NewLoader(read ReadFile, files []string, sensitive func(name string) bool) *Loader {
-	return &Loader{read: read, files: slices.Clone(files), sensitive: sensitive, previous: map[string]queries.UserQueries{}}
+	parse := func(b []byte) (map[string]queries.UserQuery, error) { return queries.Parse(b) }
+	return newLoader(read, files, sensitive, parse, queries.Builtin())
+}
+
+// NewEventLoader returns an EventLoader that reads files with read, in order, as NewLoader does; there
+// are no built-in event queries.
+func NewEventLoader(read ReadFile, files []string, sensitive func(name string) bool) *EventLoader {
+	return newLoader(read, files, sensitive, ParseEventQueries, nil)
+}
+
+func newLoader[Q any](
+	read ReadFile, files []string, sensitive func(string) bool, parse func([]byte) (map[string]Q, error), builtin map[string]Q,
+) *LoaderOf[Q] {
+	return &LoaderOf[Q]{
+		read: read, files: slices.Clone(files), sensitive: sensitive, parse: parse, builtin: builtin,
+		previous: map[string]map[string]Q{},
+	}
 }
 
 // SetFiles makes files the sources, in order after the built-in queries. A file that stays listed keeps its
 // last good version; one that is dropped forgets it.
-func (l *Loader) SetFiles(files []string) {
+func (l *LoaderOf[Q]) SetFiles(files []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -93,25 +127,27 @@ func (l *Loader) SetFiles(files []string) {
 // A missing file, or one that has never parsed or been readable, is skipped; one that stops parsing or
 // becomes unreadable keeps its last good version. A file that goes missing keeps its last good version
 // too: it serves again if the file comes back invalid.
-func (l *Loader) Load() Result {
+func (l *LoaderOf[Q]) Load() ResultOf[Q] {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	merged := map[string]Entry{}
+	merged := map[string]EntryOf[Q]{}
 	statuses := make([]Status, 0, len(l.files)+1)
 
-	merge := func(source string, qs queries.UserQueries, st Status) {
+	merge := func(source string, qs map[string]Q, st Status) {
 		for key, q := range qs {
 			if _, found := merged[key]; found {
 				st.Duplicates = append(st.Duplicates, key)
 			}
-			merged[key] = Entry{Key: key, Source: source, Query: q}
+			merged[key] = EntryOf[Q]{Key: key, Source: source, Query: q}
 		}
 		sort.Strings(st.Duplicates)
 		statuses = append(statuses, st)
 	}
 
-	merge(BuiltinSource, queries.Builtin(), Status{Source: BuiltinSource, Outcome: OutcomeOK})
+	if l.builtin != nil {
+		merge(BuiltinSource, l.builtin, Status{Source: BuiltinSource, Outcome: OutcomeOK})
+	}
 
 	for _, file := range l.files {
 		st := Status{Source: file}
@@ -132,7 +168,7 @@ func (l *Loader) Load() Result {
 			continue
 		}
 
-		parsed, err := queries.Parse(content)
+		parsed, err := l.parse(content)
 		if err != nil {
 			st.Outcome = OutcomeInvalid
 			if l.sensitive != nil && l.sensitive(file) {
@@ -149,17 +185,17 @@ func (l *Loader) Load() Result {
 		merge(file, parsed, st)
 	}
 
-	entries := make([]Entry, 0, len(merged))
+	entries := make([]EntryOf[Q], 0, len(merged))
 	for _, e := range merged {
 		entries = append(entries, e)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
 
-	return Result{Entries: entries, Status: statuses, Hash: hashEntries(entries)}
+	return ResultOf[Q]{Entries: entries, Status: statuses, Hash: hashEntries(entries)}
 }
 
 // previousFor returns the last good queries of an invalid or denied file and flags the status.
-func (l *Loader) previousFor(st *Status, file string) queries.UserQueries {
+func (l *LoaderOf[Q]) previousFor(st *Status, file string) map[string]Q {
 	if st.Outcome != OutcomeInvalid && st.Outcome != OutcomeDenied {
 		return nil
 	}
@@ -174,7 +210,7 @@ func (l *Loader) previousFor(st *Status, file string) queries.UserQueries {
 }
 
 // hashEntries hashes fmt's %#v form, which prints maps sorted by key and so is deterministic.
-func hashEntries(entries []Entry) string {
+func hashEntries[Q any](entries []EntryOf[Q]) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%#v", entries))
 
 	return hex.EncodeToString(sum[:])

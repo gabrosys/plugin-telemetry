@@ -792,3 +792,117 @@ func (c lateClock) After(d time.Duration) <-chan time.Time {
 	}()
 	return out
 }
+
+var _ = Describe("Source with EventQuerySets", func() {
+	var (
+		fw  *fakeWatcher
+		src *kubesource.Source
+	)
+
+	// run starts a Source on a Cluster whose exporter has the given spec.
+	run := func(spec map[string]any) {
+		ctx, cancel := context.WithCancel(logr.NewContext(context.Background(), logr.Discard()))
+		fw = newFakeWatcher()
+		src = kubesource.New(kubesource.Options{
+			Namespace: "ns", Cluster: "pg", APIServer: "https://127.0.0.1:1", TokenDir: GinkgoT().TempDir(),
+			Clock: clocktesting.NewFakeClock(time.Unix(1_700_000_000, 0)),
+		})
+		ran := make(chan struct{})
+		go func() {
+			defer GinkgoRecover()
+			defer close(ran)
+			src.RunWith(ctx, fw.watch)
+		}()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(ran).Should(BeClosed())
+		})
+		fw.set("clusters", "pg", enabledCluster(map[string]any{}))
+		fw.set("telemetryexporters", "default", exporter(spec))
+	}
+
+	It("event query sets", func() {
+		run(map[string]any{
+			"exporter": map[string]any{"endpoint": "http://c:4318"},
+			"events":   map[string]any{"querySets": []any{"ev"}},
+		})
+		const file = "eventqueryset/ev"
+		s, _, err := src.Settings()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Events.Sources).To(Equal([]string{file}))
+		loader := sources.NewEventLoader(src.ReadFile, s.Events.Sources, src.Sensitive)
+		load := func() (sources.Status, []sources.EntryOf[sources.EventQuery]) {
+			GinkgoHelper()
+			r := loader.Load()
+			Expect(r.Status).To(HaveLen(1))
+			Expect(r.Status[0].Source).To(Equal(file))
+			return r.Status[0], r.Entries
+		}
+		queryOf := func(entries []sources.EntryOf[sources.EventQuery]) []string {
+			out := []string{}
+			for _, e := range entries {
+				out = append(out, e.Key+"="+e.Query.Query)
+			}
+			return out
+		}
+
+		fw.handler("eventquerysets", "ev")
+		st, entries := load()
+		Expect(st.Outcome).To(Equal(sources.OutcomeInvalid), "before its watch syncs")
+		Expect(entries).To(BeEmpty())
+
+		fw.set("eventquerysets", "ev", eventQuerySet("ev", map[string]any{"k": eventQuery("SELECT 1")}))
+		st, entries = load()
+		Expect(st.Outcome).To(Equal(sources.OutcomeOK))
+		Expect(queryOf(entries)).To(Equal([]string{"k=SELECT 1"}))
+
+		fw.set("eventquerysets", "ev", eventQuerySet("ev", map[string]any{"k": map[string]any{"query": "SELECT 2"}}))
+		st, entries = load()
+		Expect(st.Outcome).To(Equal(sources.OutcomeInvalid))
+		Expect(st.UsingPrevious).To(BeTrue())
+		Expect(queryOf(entries)).To(Equal([]string{"k=SELECT 1"}))
+
+		fw.fail("eventquerysets", "ev", errors.Join(errForbidden, sources.ErrDenied))
+		st, entries = load()
+		Expect(st.Outcome).To(Equal(sources.OutcomeDenied))
+		Expect(st.UsingPrevious).To(BeTrue())
+		Expect(queryOf(entries)).To(Equal([]string{"k=SELECT 1"}))
+
+		fw.set("eventquerysets", "ev", nil)
+		st, entries = load()
+		Expect(st.Outcome).To(Equal(sources.OutcomeMissing))
+		Expect(entries).To(BeEmpty())
+		Expect(src.Sensitive(file)).To(BeFalse())
+	})
+
+	It("duplicate event key", func() {
+		run(map[string]any{
+			"exporter": map[string]any{"endpoint": "http://c:4318"},
+			"metrics":  map[string]any{"querySets": []any{"mq"}},
+			// List order, not name order, decides: aa comes later and wins.
+			"events": map[string]any{"querySets": []any{"zz", "aa"}},
+		})
+		fw.set("metricquerysets", "mq", querySet("mq", map[string]any{"k": map[string]any{
+			"query": "SELECT 1 AS v", "metrics": []any{map[string]any{"v": map[string]any{"usage": "GAUGE"}}},
+		}}))
+		fw.set("eventquerysets", "zz", eventQuerySet("zz", map[string]any{"k": eventQuery("SELECT 'zz'")}))
+		fw.set("eventquerysets", "aa", eventQuerySet("aa", map[string]any{"k": eventQuery("SELECT 'aa'")}))
+		s, _, err := src.Settings()
+		Expect(err).NotTo(HaveOccurred())
+
+		events := sources.NewEventLoader(src.ReadFile, s.Events.Sources, src.Sensitive).Load()
+		Expect(events.Entries).To(HaveLen(1))
+		Expect(events.Entries[0].Source).To(Equal("eventqueryset/aa"))
+		Expect(events.Entries[0].Query.Query).To(Equal("SELECT 'aa'"))
+		Expect(events.Status).To(Equal([]sources.Status{
+			{Source: "eventqueryset/zz", Outcome: sources.OutcomeOK},
+			{Source: "eventqueryset/aa", Outcome: sources.OutcomeOK, Duplicates: []string{"k"}},
+		}))
+
+		metrics := sources.NewLoader(src.ReadFile, s.Sources, src.Sensitive).Load()
+		for _, st := range metrics.Status {
+			Expect(st.Outcome).To(Equal(sources.OutcomeOK), st.Source)
+			Expect(st.Duplicates).To(BeEmpty(), st.Source)
+		}
+	})
+})

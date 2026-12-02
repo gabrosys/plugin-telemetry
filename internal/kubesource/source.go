@@ -330,6 +330,9 @@ func addRefs(wanted map[key]struct{}, refs clusterconfig.Refs) {
 	for _, n := range refs.QuerySets {
 		wanted[key{kind: kindQuerySet, name: n}] = struct{}{}
 	}
+	for _, n := range refs.EventQuerySets {
+		wanted[key{kind: kindEventSet, name: n}] = struct{}{}
+	}
 }
 
 // resolveLocked decodes the Cluster, its plugin parameters and the exporter they name. The Cluster is
@@ -500,7 +503,7 @@ func (s *Source) Watch(ctx context.Context, _ func() []string, notify func()) er
 	}
 }
 
-// ReadFile serves a ConfigMap key, a Secret key or a MetricQuerySet from the watched objects.
+// ReadFile serves a ConfigMap key, a Secret key, a MetricQuerySet or an EventQuerySet from the watched objects.
 func (s *Source) ReadFile(name string) ([]byte, error) {
 	k, dataKey, ok := virtualFile(name)
 	if !ok {

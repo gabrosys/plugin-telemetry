@@ -20,9 +20,10 @@ const (
 
 var (
 	// The partial-success error type is internal to the exporters, so its message is matched:
-	// "OTLP partial success: <msg> (<n> metric data points rejected)"
-	// (otlpmetrichttp and otlpmetricgrpc v1.47.0 internal/partialsuccess.go:24-30,59-66).
-	partialSuccess = regexp.MustCompile(`^OTLP partial success: (?s:.*) \((\d+) metric data points rejected\)$`)
+	// "OTLP partial success: <msg> (<n> metric data points rejected)" or "(<n> logs rejected)"
+	// (otlpmetrichttp and otlpmetricgrpc v1.47.0 internal/partialsuccess.go:24-30,59-66;
+	// otlploghttp and otlploggrpc v0.23.0 internal/partialsuccess.go:20-40).
+	partialSuccess = regexp.MustCompile(`^OTLP partial success: (?s:.*) \((\d+) (?:metric data points|logs) rejected\)$`)
 	// The size cap returns an unexported error: otlpmetrichttp v1.47.0 client.go:155 and
 	// otlpmetricgrpc v1.47.0 client.go:126.
 	tooLarge = regexp.MustCompile(`^request (?:body|message) too large: exceeded \d+ bytes$`)
@@ -38,8 +39,8 @@ func (e *httpStatusError) Error() string { return e.err.Error() }
 
 func (e *httpStatusError) Unwrap() error { return e.err }
 
-// Classify returns semconv error.type and the rejected point count of an export error.
-// Partial success is "rejected"; its count is parsed from "(<n> metric data points rejected)".
+// Classify returns semconv error.type and the rejected point or record count of an export error.
+// Partial success is "rejected"; its count is parsed from "(<n> metric data points rejected)" or "(<n> logs rejected)".
 func Classify(err error) (errorType string, rejected int) {
 	if err == nil {
 		return "", 0

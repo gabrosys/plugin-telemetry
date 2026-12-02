@@ -5,9 +5,10 @@
 
 ## telemetry.gabrosys.github.io/v1alpha1
 
-Package v1alpha1 holds the TelemetryExporter and MetricQuerySet custom resources.
+Package v1alpha1 holds the TelemetryExporter, MetricQuerySet and EventQuerySet custom resources.
 
 ### Resource Types
+- [EventQuerySet](#eventqueryset)
 - [MetricQuerySet](#metricqueryset)
 - [TelemetryExporter](#telemetryexporter)
 
@@ -38,6 +39,77 @@ _Appears in:_
 | --- | --- | --- |
 | `configMap` _[LocalObjectReference](#localobjectreference)_ | ConfigMap is a ConfigMap in this namespace. | Optional: \{\} <br /> |
 | `secret` _[LocalObjectReference](#localobjectreference)_ | Secret is a Secret in this namespace. | Optional: \{\} <br /> |
+
+#### EventLimits
+
+EventLimits bounds the rows and bytes the event queries may hold. A limit left out keeps its default.
+
+_Appears in:_
+- [EventsSpec](#eventsspec)
+
+| Field | Description | Validation |
+| --- | --- | --- |
+| `maxRowsPerRun` _integer_ | MaxRowsPerRun is the most rows one run reads; past it the run sends what it read. The default is 10000. | Maximum: 100000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `maxBytesPerRun` _integer_ | MaxBytesPerRun is the most record bytes one run sends, counted as the memory the records hold. The default is 1048576. | Maximum: 16777216 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
+| `maxRecordBytes` _integer_ | MaxRecordBytes is the largest record, in bytes of JSON, up to maxBytesPerRun. The default is 65536. | Minimum: 1024 <br />Optional: \{\} <br /> |
+| `maxQueuedBytes` _integer_ | MaxQueuedBytes is the most record bytes waiting for export, counted as the memory the records hold. The default is 4194304. | Maximum: 67108864 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
+| `maxOverlapHashes` _integer_ | MaxOverlapHashes is the most row hashes all queries keep to skip rows read twice. The default is 50000. | Maximum: 1000000 <br />Minimum: 0 <br />Optional: \{\} <br /> |
+
+#### EventQuery
+
+EventQuery is a query that reads the rows of a time window and sends each row as an event.
+
+_Appears in:_
+- [EventQuerySetSpec](#eventquerysetspec)
+
+| Field | Description | Validation |
+| --- | --- | --- |
+| `query` _string_ | Query is the SQL to run, with $1 as the window's lower bound and $2 as its upper bound, both timestamptz. | MinLength: 1 <br /> |
+| `timestampColumn` _string_ | TimestampColumn is the timestamptz result column that holds each row's event time. | MinLength: 1 <br /> |
+| `interval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Interval is how often the query runs, such as 30s. At least 1s. | MaxLength: 32 <br />Type: string <br /> |
+| `tolerance` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Tolerance is how far back each run re-reads before the previous run's upper bound. From 0s to 1h. | MaxLength: 32 <br />Type: string <br /> |
+| `instances` _string_ | Instances is primary, to run the query on the primary only, or all. The default is primary. | Enum: [primary all] <br />Optional: \{\} <br /> |
+| `predicate_query` _string_ | PredicateQuery is SQL that runs first. Query runs only when the first column of the first row is true. | Optional: \{\} <br /> |
+| `runonserver` _string_ | RunOnServer is a semantic version range of PostgreSQL servers the query runs on, such as ">=18.0.0". | Optional: \{\} <br /> |
+| `target_databases` _string array_ | TargetDatabases lists the databases to run the query in, as for a MetricQuerySet query. | MaxItems: 64 <br />Optional: \{\} <br /> |
+| `name` _string_ | Name replaces the query key as the event name. | Optional: \{\} <br /> |
+
+#### EventQuerySet
+
+EventQuerySet holds queries whose rows are sent as OpenTelemetry events. A TelemetryExporter lists
+the sets it uses in spec.events.querySets.
+
+| Field | Description | Validation |
+| --- | --- | --- |
+| `apiVersion` _string_ | `telemetry.gabrosys.github.io/v1alpha1` | |
+| `kind` _string_ | `EventQuerySet` | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |
+| `spec` _[EventQuerySetSpec](#eventquerysetspec)_ | Spec holds the queries. |  |
+
+#### EventQuerySetSpec
+
+EventQuerySetSpec holds the queries of an EventQuerySet.
+
+_Appears in:_
+- [EventQuerySet](#eventqueryset)
+
+| Field | Description | Validation |
+| --- | --- | --- |
+| `queries` _object (keys:string, values:[EventQuery](#eventquery))_ | Queries maps a query key to its definition. A key starts with a letter or underscore and<br />continues with letters, digits and underscores, up to 63 characters. | MaxProperties: 128 <br />MinProperties: 1 <br /> |
+
+#### EventsSpec
+
+EventsSpec holds the events settings.
+
+_Appears in:_
+- [TelemetryExporterSpec](#telemetryexporterspec)
+
+| Field | Description | Validation |
+| --- | --- | --- |
+| `querySets` _string array_ | QuerySets lists the EventQuerySet names in this namespace to load. On a repeated key the later set wins. | MaxItems: 16 <br />items:MaxLength: 253 <br />items:Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
+| `exportInterval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | ExportInterval is how often queued events are exported, such as 10s. At least 1s. The default is 10s. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
+| `maxRecordsPerRequest` _integer_ | MaxRecordsPerRequest caps the events in one export request. The default is 1000. | Maximum: 10000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `limits` _[EventLimits](#eventlimits)_ | Limits bounds the rows and bytes the event queries may hold. A limit left out keeps its default. | Optional: \{\} <br /> |
 
 #### Exclude
 
@@ -176,9 +248,9 @@ _Appears in:_
 | Field | Description | Validation |
 | --- | --- | --- |
 | `protocol` _string_ | Protocol is the OTLP transport: http/protobuf or grpc. When empty, the PROTOCOL key of envFrom<br />is used, else http/protobuf. | Enum: [http/protobuf grpc] <br />Optional: \{\} <br /> |
-| `endpoint` _string_ | Endpoint is the URL of the collector, such as https://collector:4318. An http:// endpoint is<br />plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it. It has a<br />host, and no user info, query or fragment. When empty, the ENDPOINT key of envFrom is used. | MaxLength: 2048 <br />Optional: \{\} <br /> |
+| `endpoint` _string_ | Endpoint is the URL of the collector, such as https://collector:4318. An http:// endpoint is<br />plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it, and<br />v1/logs for events. It has a host, and no user info, query or fragment. When empty, the ENDPOINT<br />key of envFrom is used. | MaxLength: 2048 <br />Optional: \{\} <br /> |
 | `compression` _string_ | Compression is gzip or none. When empty, the COMPRESSION key of envFrom is used, else gzip. | Enum: [gzip none] <br />Optional: \{\} <br /> |
-| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Timeout is the time one export attempt may take, such as 10s. It must be at least 1s and at most<br />half of spec.metrics.interval, which is 30s when not set. When empty, the TIMEOUT key of envFrom is used,<br />else the lower of 10s and half the interval. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
+| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Timeout is the time one export attempt may take, such as 10s. It must be at least 1s and at most<br />half of spec.metrics.interval, which is 30s when not set. When spec.events.querySets is set, it is<br />also at most half of spec.events.exportInterval, which is 10s when not set. When empty, the TIMEOUT<br />key of envFrom is used, else the lower of 10s and half of each signal's export interval. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
 | `headers` _[KeySelector](#keyselector)_ | Headers is a key of a Secret in this namespace that holds request headers in the<br />OTEL_EXPORTER_OTLP_HEADERS format: name=value pairs separated by commas, values percent-encoded.<br />When empty, the HEADERS key of the envFrom Secret is used. | Optional: \{\} <br /> |
 | `tls` _[OTLPTLS](#otlptls)_ | TLS sets the TLS options. It needs an https:// endpoint. When empty, the system roots verify the<br />collector, no client certificate is sent and TLS 1.2 is the lowest version. | Optional: \{\} <br /> |
 
@@ -240,11 +312,11 @@ plugin parameter "exporter", and uses the one named default when the parameter i
 | `apiVersion` _string_ | `telemetry.gabrosys.github.io/v1alpha1` | |
 | `kind` _string_ | `TelemetryExporter` | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |
-| `spec` _[TelemetryExporterSpec](#telemetryexporterspec)_ | Spec holds the exporter settings. The endpoint is required: set spec.exporter.endpoint, or put<br />OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT in envFrom. |  |
+| `spec` _[TelemetryExporterSpec](#telemetryexporterspec)_ | Spec holds the exporter settings. The endpoint is required: set spec.exporter.endpoint, or put<br />OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and for events<br />OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, in envFrom. |  |
 
 #### TelemetryExporterSpec
 
-TelemetryExporterSpec holds the OTLP connection, the resource attributes and the metrics settings.
+TelemetryExporterSpec holds the OTLP connection, the resource attributes, and the metrics and events settings.
 
 _Appears in:_
 - [TelemetryExporter](#telemetryexporter)
@@ -252,7 +324,8 @@ _Appears in:_
 | Field | Description | Validation |
 | --- | --- | --- |
 | `exporter` _[OTLPExporter](#otlpexporter)_ | Exporter is the OTLP connection. | Optional: \{\} <br /> |
-| `envFrom` _[EnvFromSource](#envfromsource)_ | EnvFrom names a ConfigMap and a Secret whose OpenTelemetry environment keys are read as settings.<br />The sidecar reads the ENDPOINT, PROTOCOL, COMPRESSION, TIMEOUT (in milliseconds) and HEADERS keys<br />of OTEL_EXPORTER_OTLP_, where `OTEL_EXPORTER_OTLP_METRICS_<NAME>` wins over `OTEL_EXPORTER_OTLP_<NAME>`,<br />and OTEL_RESOURCE_ATTRIBUTES. A Secret key wins over the same ConfigMap key, and a field of<br />spec.exporter wins over both. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is used as given.<br />OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics appended when the protocol is http/protobuf. HEADERS<br />and METRICS_HEADERS must be in the Secret, and the key in the ConfigMap is rejected. The keys<br />CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are rejected: use spec.exporter.tls.<br />OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE other than<br />cumulative and OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION other than<br />explicit_bucket_histogram are rejected. INSECURE is ignored with a warning, because the endpoint<br />scheme selects TLS. OTEL_SERVICE_NAME is ignored with a warning, because service.name is the<br />Cluster name. | Optional: \{\} <br /> |
+| `envFrom` _[EnvFromSource](#envfromsource)_ | EnvFrom names a ConfigMap and a Secret whose OpenTelemetry environment keys are read as settings.<br />The sidecar reads the ENDPOINT, PROTOCOL, COMPRESSION, TIMEOUT (in milliseconds) and HEADERS keys<br />of OTEL_EXPORTER_OTLP_, where `OTEL_EXPORTER_OTLP_METRICS_<NAME>` wins over `OTEL_EXPORTER_OTLP_<NAME>`,<br />and OTEL_RESOURCE_ATTRIBUTES. A Secret key wins over the same ConfigMap key, and a field of<br />spec.exporter wins over both. For events, `OTEL_EXPORTER_OTLP_LOGS_<NAME>` takes the place of the<br />METRICS_ form. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and OTEL_EXPORTER_OTLP_LOGS_ENDPOINT are used as<br />given. OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics, or v1/logs for events, appended when the<br />protocol is http/protobuf. HEADERS, METRICS_HEADERS and LOGS_HEADERS must be in the Secret, and<br />the key in the ConfigMap is rejected. The keys CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are<br />rejected: use spec.exporter.tls.<br />OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE other than<br />cumulative and OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION other than<br />explicit_bucket_histogram are rejected. INSECURE is ignored with a warning, because the endpoint<br />scheme selects TLS. OTEL_SERVICE_NAME is ignored with a warning, because service.name is the<br />Cluster name. | Optional: \{\} <br /> |
 | `resourceLabels` _string array_ | ResourceLabels lists Cluster label keys to copy into the resource attributes, each as<br />`cnpg.cluster.label.<key>`. A label the Cluster does not have is skipped. Such an attribute wins<br />over the same key in resourceAttributes. The instance role label (cnpg.io/instanceRole) is not<br />allowed, because it changes at switchover. | MaxItems: 32 <br />items:MaxLength: 317 <br />items:Pattern: `^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$` <br />Optional: \{\} <br /> |
 | `resourceAttributes` _object (keys:string, values:string)_ | ResourceAttributes adds fixed attributes to the resource of every export. They win over<br />OTEL_RESOURCE_ATTRIBUTES from envFrom. The sidecar sets service.name, service.namespace,<br />service.instance.id and the k8s.namespace.name, k8s.pod.name, k8s.pod.uid, k8s.node.name and<br />k8s.container.name attributes itself, and an entry with one of these keys is dropped. | MaxProperties: 32 <br />Optional: \{\} <br /> |
 | `metrics` _[MetricsSpec](#metricsspec)_ | Metrics holds the metrics settings. | Optional: \{\} <br /> |
+| `events` _[EventsSpec](#eventsspec)_ | Events holds the events settings. | Optional: \{\} <br /> |

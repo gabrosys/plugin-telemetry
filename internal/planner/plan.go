@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
@@ -34,6 +35,7 @@ type Job struct {
 	Interval    time.Duration
 	Fingerprint string
 	Def         *queries.Definition
+	Event       *events.Definition // set on the jobs of BuildEvents only
 }
 
 // Skip is a query, or one database of it, that is not planned.
@@ -51,47 +53,82 @@ func Build(defs []queries.Definition, s settings.Settings, f Facts) Plan {
 	for i := range defs {
 		planQuery(&p, &defs[i], s, f)
 	}
+	p.sort()
+	return p
+}
+
+// BuildEvents plans the jobs and skips for the event queries defs as Build plans a metric query, each
+// job at its query's own interval.
+func BuildEvents(defs []events.Definition, s settings.Settings, f Facts) Plan {
+	var p Plan
+	for i := range defs {
+		d := &defs[i]
+		if plannable(&p, &d.Definition, f) {
+			planDatabases(&p, s, f, Job{Query: d.Key, Interval: d.Interval, Fingerprint: d.Fingerprint, Def: &d.Definition, Event: d})
+		}
+	}
+	p.sort()
+	return p
+}
+
+func (p *Plan) sort() {
 	slices.SortFunc(p.Jobs, func(a, b Job) int {
 		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Query, b.Query))
 	})
 	slices.SortFunc(p.Skips, func(a, b Skip) int {
 		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Query, b.Query))
 	})
-	return p
 }
 
 func planQuery(p *Plan, d *queries.Definition, s settings.Settings, f Facts) {
-	skip := func(db, reason string) { p.Skips = append(p.Skips, Skip{Query: d.Key, Database: db, Reason: reason}) }
-
-	switch {
-	case s.ExcludedQuery(d.Key):
-		skip("", ReasonExcludedQuery)
+	if s.ExcludedQuery(d.Key) {
+		p.Skips = append(p.Skips, Skip{Query: d.Key, Reason: ReasonExcludedQuery})
 		return
-	case d.Disabled != "":
-		skip("", ReasonDisabled+d.Disabled)
-		return
-	case d.PrimaryOnly && f.InRecovery:
-		skip("", ReasonPrimaryOnly)
-		return
-	case d.RunOnServer != nil && !d.RunOnServer.Check(&f.Version):
-		skip("", ReasonRunOnServer)
+	}
+	if !plannable(p, d, f) {
 		return
 	}
 
 	def, excluded, values := applyMetricExclusions(d, s)
 	if values > 0 && len(excluded) == values {
-		skip("", ReasonAllMetrics)
-		return
-	}
-
-	targets := expandTargets(d.TargetDatabases, s.Postgres.Database, f.Databases)
-	if len(targets) == 0 {
-		skip("", ReasonNoDatabase)
+		p.Skips = append(p.Skips, Skip{Query: d.Key, Reason: ReasonAllMetrics})
 		return
 	}
 
 	group, interval := EffectiveInterval(d, s)
-	fingerprint := fingerprintOf(d.Fingerprint, excluded)
+	planDatabases(p, s, f, Job{
+		Query: d.Key, Group: group, Interval: interval,
+		Fingerprint: fingerprintOf(d.Fingerprint, excluded), Def: def,
+	})
+}
+
+// plannable reports whether d may run under f, and records the skip when it may not.
+func plannable(p *Plan, d *queries.Definition, f Facts) bool {
+	reason := ""
+	switch {
+	case d.Disabled != "":
+		reason = ReasonDisabled + d.Disabled
+	case d.PrimaryOnly && f.InRecovery:
+		reason = ReasonPrimaryOnly
+	case d.RunOnServer != nil && !d.RunOnServer.Check(&f.Version):
+		reason = ReasonRunOnServer
+	default:
+		return true
+	}
+	p.Skips = append(p.Skips, Skip{Query: d.Key, Reason: reason})
+	return false
+}
+
+// planDatabases adds a copy of job for each target database of job.Def, up to maxDatabases, and the skips of the others.
+func planDatabases(p *Plan, s settings.Settings, f Facts, job Job) {
+	skip := func(db, reason string) {
+		p.Skips = append(p.Skips, Skip{Query: job.Query, Database: db, Reason: reason})
+	}
+	targets := expandTargets(job.Def.TargetDatabases, s.Postgres.Database, f.Databases)
+	if len(targets) == 0 {
+		skip("", ReasonNoDatabase)
+		return
+	}
 
 	planned := 0
 	for _, db := range targets {
@@ -102,10 +139,8 @@ func planQuery(p *Plan, d *queries.Definition, s settings.Settings, f Facts) {
 			skip(db, ReasonMaxDatabases)
 		default:
 			planned++
-			p.Jobs = append(p.Jobs, Job{
-				Query: d.Key, Database: db, Group: group, Interval: interval,
-				Fingerprint: fingerprint, Def: def,
-			})
+			job.Database = db
+			p.Jobs = append(p.Jobs, job)
 		}
 	}
 }

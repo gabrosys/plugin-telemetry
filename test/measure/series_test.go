@@ -129,7 +129,7 @@ var _ = Describe("the telemetry container at maxSeriesTotal 50000", Ordered, fun
 
 		m := seriesMeasurement{
 			CNPGVersion:  env.CNPGVersion,
-			ExportErrors: counterDelta(lines, "cnpg_otel_exports_total", "error"), Samples: len(readings),
+			ExportErrors: counterDelta(lines, "cnpg_otel_exports_total", map[string]string{"outcome": "error"}), Samples: len(readings),
 			RestartsBefore: before, RestartsAfter: framework.SidecarRestarts(&pod), LastTerminationReason: sidecarTermination(&pod),
 		}
 		if len(points) > 0 {

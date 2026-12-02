@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -50,6 +51,25 @@ var _ = Describe("the config manifests", func() {
 					Expect(s.Namespace).To(Equal(pluginNamespace), where+" subject "+s.Name)
 				}
 			}
+		}
+	})
+})
+
+var _ = Describe("the CRDs", func() {
+	It("are each listed in the CRD kustomization and waited for by the deploy script", func() {
+		files, err := fs.Glob(os.DirFS(repoRoot), "config/crd/*_*.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files).NotTo(BeEmpty())
+
+		kustomization := string(readRepoFile("config/crd/kustomization.yaml"))
+		deploy := string(readRepoFile("hack/deploy.sh"))
+		for _, file := range files {
+			name := filepath.Base(file)
+			group, plural, ok := strings.Cut(strings.TrimSuffix(name, ".yaml"), "_")
+			Expect(ok).To(BeTrue(), name)
+
+			Expect(kustomization).To(ContainSubstring("- "+name), name)
+			Expect(deploy).To(ContainSubstring("crd/"+plural+"."+group), name)
 		}
 	})
 })

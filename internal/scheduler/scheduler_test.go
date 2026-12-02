@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 	testingclock "k8s.io/utils/clock/testing"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/scheduler"
 )
@@ -166,6 +167,28 @@ var _ = Describe("Scheduler", func() {
 		epoch = h.clk.Now()
 	})
 	AfterEach(func() { h.stop() })
+
+	It("runs an event job and a metric job of one query key and database apart", func() {
+		event := job("a", "q", 10*time.Second)
+		event.Event = &events.Definition{}
+		h.s.Update(plan(job("a", "q", 10*time.Second), event))
+		h.start()
+		h.settle(1)
+		h.advance(11*time.Second, 100*time.Millisecond, 1)
+
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		var metric, ev int
+		for _, r := range h.runs {
+			if r.job.Event != nil {
+				ev++
+			} else {
+				metric++
+			}
+		}
+		Expect(metric).To(Equal(1))
+		Expect(ev).To(Equal(1))
+	})
 
 	It("starts every job within its initial delay", func() {
 		h.s.Update(plan(

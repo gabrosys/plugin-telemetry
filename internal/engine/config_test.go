@@ -35,6 +35,7 @@ import (
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
@@ -282,16 +283,18 @@ type harness struct {
 	clk *clocktesting.FakeClock
 	srv *otlptest.Server
 
-	mu          sync.Mutex // guards lines, rounds, factsTimers and debounces
+	mu          sync.Mutex // guards lines, rounds, factsTimers, loopTimers and debounces
 	lines       []string
 	debounces   int             // the debounce timers the engine armed
 	rounds      []time.Time     // when each facts round started
 	factsTimers []time.Duration // what the engine armed its facts timer with, in order
+	loopTimers  []time.Duration // what the events export loops armed their tick timers with, in order
 	stopOnce    sync.Once
 	stopEngine  func() // cancels the engine and waits for RunWith to return
 }
 
-// factsClock is the fake clock; it records each timer the engine's setFactsTimer and run create.
+// factsClock is the fake clock; it records each timer the engine's setFactsTimer and run and the events
+// export loops create.
 type factsClock struct {
 	*clocktesting.FakeClock
 	h *harness
@@ -306,6 +309,12 @@ func (c factsClock) NewTimer(d time.Duration) clock.Timer {
 		if first && strings.HasSuffix(f.Function, "engine.(*engine).run") {
 			c.h.mu.Lock()
 			c.h.debounces++
+			c.h.mu.Unlock()
+			break
+		}
+		if strings.HasSuffix(f.Function, "export.(*EventLoop).Run") {
+			c.h.mu.Lock()
+			c.h.loopTimers = append(c.h.loopTimers, d)
 			c.h.mu.Unlock()
 			break
 		}
@@ -334,9 +343,12 @@ func run(cfg func(url string) *memConfig, facts factsFunc) *harness {
 
 // runOptions change what run gives the engine.
 type runOptions struct {
-	env    map[string]string              // what Getenv reads; unset variables are empty
-	getenv func(string) string            // replaces env when set
-	config func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
+	env     map[string]string              // what Getenv reads; unset variables are empty
+	getenv  func(string) string            // replaces env when set
+	config  func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
+	windows func(*events.Windows)          // when set, gets the engine's event window states before it runs
+	// when set, gets the engine's current events sink and a function that queues records through it
+	queue func(current func() (sink any, enqueue func([]events.Record) bool))
 }
 
 // runWith is run with o.
@@ -368,13 +380,22 @@ func runWith(cfg func(url string) *memConfig, facts factsFunc, o runOptions) *ha
 	if getenv == nil {
 		getenv = func(name string) string { return o.env[name] }
 	}
+	opts := engine.Options{
+		Config: config,
+		Clock:  factsClock{FakeClock: h.clk, h: h},
+		Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
+		Getenv: getenv,
+	}
 	go func() {
-		done <- engine.RunWith(ctx, engine.Options{
-			Config: config,
-			Clock:  factsClock{FakeClock: h.clk, h: h},
-			Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
-			Getenv: getenv,
-		}, gather)
+		if o.windows != nil {
+			done <- engine.RunWithWindows(ctx, opts, gather, o.windows)
+			return
+		}
+		if o.queue != nil {
+			done <- engine.RunWithQueue(ctx, opts, gather, o.queue)
+			return
+		}
+		done <- engine.RunWith(ctx, opts, gather)
 	}()
 	h.stopEngine = func() {
 		h.stopOnce.Do(func() {
@@ -444,6 +465,13 @@ func (h *harness) timersArmed() []time.Duration {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.factsTimers)
+}
+
+// eventLoopTimers returns what the events export loops armed their tick timers with so far, in order.
+func (h *harness) eventLoopTimers() []time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.loopTimers)
 }
 
 // debounceTimers counts the debounce timers the engine armed.

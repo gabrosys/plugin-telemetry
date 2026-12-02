@@ -23,6 +23,7 @@ import (
 	"k8s.io/utils/clock"
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/latch"
@@ -104,6 +105,38 @@ func newPoolSpec(s settings.Settings) poolSpec {
 	return poolSpec{postgres: s.Postgres, maxBackoff: s.PlanInterval}
 }
 
+// eventSink is where event runs put their records, and the limits they run under.
+type eventSink struct {
+	pipeline *export.EventPipeline // gives the records the resource and the scope
+	queue    *export.EventQueue
+	limits   settings.EventLimits
+}
+
+// runQueue is the events.Queue of one run: it emits the run's records through the sink's pipeline and
+// queues them all or none.
+type runQueue struct {
+	ctx  context.Context // the run's; Enqueue adds its buffer to it
+	sink *eventSink
+}
+
+// Enqueue emits recs and queues the records the pipeline built from them, all or none.
+func (q runQueue) Enqueue(recs []events.Record) bool {
+	ctx, buf := export.WithRunBuffer(q.ctx)
+	logger := q.sink.pipeline.Logger()
+	out := make([]export.EventRecord, len(recs))
+	for i := range recs {
+		// One record at a time, so the buffer holds one and out is the run's only copy.
+		logger.Emit(ctx, recs[i].Record)
+		built := buf.Records()
+		// The pipeline keeps every record emitted with a buffer; a shortfall would pair records with the wrong query.
+		if len(built) != 1 {
+			return false
+		}
+		out[i] = export.EventRecord{Record: built[0], Query: recs[i].Query, Database: recs[i].Database, Size: recs[i].Size}
+	}
+	return q.sink.queue.Enqueue(out)
+}
+
 // loopRun is a running export loop.
 type loopRun struct {
 	cancel context.CancelFunc
@@ -127,11 +160,14 @@ type engine struct {
 	sched  *scheduler.Scheduler
 	plan   *replanner
 	errs   errorLog
+	// eventErrs is errs for event queries, whose keys are apart from the metric queries'.
+	eventErrs errorLog
 
 	up      atomic.Int64                  // 1 or 0 after the last facts round, -1 before the first
 	cluster atomic.Pointer[string]        // the cluster label of upMetric; nil before a valid configuration
 	facts   atomic.Pointer[builtin.Facts] // from the newest facts round; nil after a failed one
 	files   atomic.Pointer[[]string]      // what the watch covers besides the settings
+	events  atomic.Pointer[eventSink]     // nil without events in the settings in force
 	changed chan struct{}                 // the watch saw a change
 	early   chan struct{}                 // a run lost its connection
 
@@ -141,6 +177,7 @@ type engine struct {
 
 	// The fields below belong to the control goroutine.
 	loop          *loopRun
+	eventLoop     *loopRun // nil without events in the settings in force
 	factsTimer    clock.Timer
 	earlyTimer    clock.Timer
 	lastFacts     time.Time
@@ -189,7 +226,7 @@ func newEngine(ctx context.Context, o Options, gather func(context.Context, sett
 	}
 
 	e.sched = scheduler.New(e.clk, e.newRand(), e.runJob, e.skipped)
-	e.plan = newReplanner(o.Config, e.stats, e.store, &e.errs, e.sched.Update)
+	e.plan = newReplanner(o.Config, e.stats, e.store, &e.errs, &e.eventErrs, e.sched.Update)
 	return e, nil
 }
 
@@ -337,6 +374,8 @@ func (e *engine) shutdown(ctx context.Context, stopSched context.CancelFunc, sch
 	e.stopLoop()
 	stopSched()
 	<-schedDone
+	// After the scheduler, so the last export takes the records of the last runs.
+	stopRun(&e.eventLoop)
 	if r := e.setRunner(nil); r != nil {
 		r.pool.Close()
 	}
@@ -381,15 +420,24 @@ func (e *engine) onChange(ctx context.Context) {
 // newExporter builds the exporter apply hands to the export loop.
 var newExporter = export.NewExporter
 
-// apply sets up next in place of prev, which is nil the first time: it builds the exporter when its
-// settings, its files or the resource changed, swaps the pool when the connection settings, the limits
-// or the planning cycle changed, and hands the exporter to a new export loop. On error nothing has changed.
+// newLogExporter, newEventPipeline and newEventLoop build what the events export runs on.
+var (
+	newLogExporter   = export.NewLogExporter
+	newEventPipeline = export.NewEventPipeline
+	newEventLoop     = export.NewEventLoop
+)
+
+// apply sets up next in place of prev, which is nil the first time: it builds the exporter, and the events
+// exporter when s has events, when their settings, their files or the resource changed, swaps the pool when
+// the connection settings, the limits or the planning cycle changed, and hands each exporter to a new
+// export loop. On error nothing has changed.
 func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	s := next.settings
 	resourceChanged := prev == nil || prev.settings.Cluster != s.Cluster || prev.settings.Namespace != s.Namespace ||
 		!maps.Equal(prev.settings.ResourceAttributes, s.ResourceAttributes)
+	filesChanged := prev == nil || prev.exporterDigest != next.exporterDigest
 	var exp *export.Exporter
-	if resourceChanged || prev.settings.Exporter != s.Exporter || prev.exporterDigest != next.exporterDigest {
+	if resourceChanged || filesChanged || prev.settings.Exporter != s.Exporter {
 		var err error
 		if exp, err = newExporter(ctx, s.Exporter, e.cfg.ReadFile); err != nil {
 			return fmt.Errorf("create the exporter: %w", err)
@@ -401,17 +449,33 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 			}
 		}()
 	}
+	var logExp *export.LogExporter
+	if s.Events != nil && (e.events.Load() == nil || resourceChanged || filesChanged || eventExport(prev.settings) != eventExport(s)) {
+		var err error
+		if logExp, err = newLogExporter(ctx, s, e.cfg.ReadFile); err != nil {
+			return fmt.Errorf("create the events exporter: %w", err)
+		}
+		// logExp is still set only when a panic stops apply before the events export loop takes it.
+		defer func() {
+			if logExp != nil {
+				shutdownLogExporter(ctx, logExp)
+			}
+		}()
+	}
 
 	// Nothing below fails.
 	cluster := s.Cluster
 	e.cluster.Store(&cluster)
+	res := export.Resource(s, e.getenv, e.instance)
+	e.setEvents(ctx, s, res, logExp)
+	logExp = nil
 	e.store.SetMaxSeriesTotal(s.Limits.MaxSeriesTotal)
 	newPool := e.runner == nil || e.runner.spec != newPoolSpec(s) || e.runner.limits != s.Limits
 	if newPool {
 		e.swapPool(ctx, s)
 	}
 	if exp != nil {
-		e.startLoop(ctx, export.Resource(s, e.getenv, e.instance), exp, s.Exporter)
+		e.startLoop(ctx, res, exp, s.Exporter)
 		exp = nil
 	}
 	if newPool {
@@ -419,6 +483,65 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 		e.setFactsTimer(0)
 	}
 	return nil
+}
+
+// eventExportSpec is what the events exporter and its loop are built from besides the resource and the files.
+type eventExportSpec struct {
+	endpoint, protocol, compression, headersFile string
+	timeout, interval                            time.Duration
+	maxRecords                                   int
+	tls                                          settings.TLS
+}
+
+// eventExport returns the eventExportSpec of s; the zero value without events.
+func eventExport(s settings.Settings) eventExportSpec {
+	ev := s.Events
+	if ev == nil {
+		return eventExportSpec{}
+	}
+	return eventExportSpec{
+		endpoint: ev.Endpoint, protocol: ev.Protocol, compression: ev.Compression, headersFile: ev.HeadersFile,
+		timeout: ev.Timeout, interval: ev.ExportInterval, maxRecords: ev.MaxRecordsPerRequest, tls: s.Exporter.TLS,
+	}
+}
+
+// setEvents points the event runs at the events export of s, and stops it and drops its series when s
+// has no events. A new events exporter logExp, nil when it is unchanged, takes a pipeline for res and a
+// new export loop; the queue and its records stay across reloads.
+func (e *engine) setEvents(ctx context.Context, s settings.Settings, res *resource.Resource, logExp *export.LogExporter) {
+	ev := s.Events
+	if ev == nil {
+		if prev := e.events.Swap(nil); prev != nil {
+			prev.queue.Close()
+		}
+		stopRun(&e.eventLoop)
+		e.stats.DropEventExport()
+		return
+	}
+	next := &eventSink{limits: ev.Limits}
+	if prev := e.events.Load(); prev != nil {
+		next.pipeline, next.queue = prev.pipeline, prev.queue
+		next.queue.SetMaxBytes(ev.Limits.MaxQueuedBytes)
+	} else {
+		next.queue = export.NewEventQueue(ev.Limits.MaxQueuedBytes, e.stats)
+	}
+	if logExp != nil {
+		// The pipeline's resource merges OTEL_RESOURCE_ATTRIBUTES, which the commands remove at startup.
+		next.pipeline = newEventPipeline(res)
+		stopRun(&e.eventLoop)
+		l := newEventLoop(next.queue, logExp, e.clk, e.newRand(), e.stats, ev.ExportInterval, ev.MaxRecordsPerRequest)
+		e.eventLoop = goRun(ctx, "run the events export loop", l.Run)
+	}
+	e.events.Store(next)
+}
+
+// shutdownLogExporter shuts exp down within shutdownTimeout and logs a failure.
+func shutdownLogExporter(ctx context.Context, exp *export.LogExporter) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := exp.Shutdown(sctx); err != nil {
+		log.FromContext(ctx).Error(err, "shut down events exporter", "otel.component.type", exp.ComponentType())
+	}
 }
 
 // shutdownExporter shuts exp down within shutdownTimeout and logs a failure.
@@ -481,6 +604,8 @@ func (e *engine) teardown() {
 	stopTimer(&e.earlyTimer)
 	e.stopLoop()
 	e.cluster.Store(nil)
+	e.events.Store(nil)
+	stopRun(&e.eventLoop)
 	e.up.Store(-1)
 	e.facts.Store(nil)
 	e.factsFailures = 0
@@ -509,31 +634,45 @@ func PostgresConfig(s settings.Settings) pg.Config {
 func (e *engine) startLoop(ctx context.Context, res *resource.Resource, exp *export.Exporter, s settings.Exporter) {
 	e.stopLoop()
 	l := export.NewLoop(e.reader, res, e.clk, e.newRand(), e.stats, exp, s.Interval, s.MaxPointsPerRequest)
+	e.loop = goRun(ctx, "run the export loop", l.Run)
+}
+
+// stopLoop stops the export loop and waits until it has shut its exporters down.
+func (e *engine) stopLoop() { stopRun(&e.loop) }
+
+// goRun runs run in a goroutine until the loopRun it returns is stopped, and logs its error as what.
+func goRun(ctx context.Context, what string, run func(context.Context) error) *loopRun {
 	lctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := l.Run(lctx); err != nil {
-			log.FromContext(ctx).Error(err, "run the export loop")
+		if err := run(lctx); err != nil {
+			log.FromContext(ctx).Error(err, what)
 		}
 	}()
-	e.loop = &loopRun{cancel: cancel, done: done}
+	return &loopRun{cancel: cancel, done: done}
 }
 
-// stopLoop stops the export loop and waits until it has shut its exporters down.
-func (e *engine) stopLoop() {
-	if e.loop == nil {
+// stopRun stops *l, waits until it has returned and sets *l to nil; a nil *l is left as it is.
+func stopRun(l **loopRun) {
+	if *l == nil {
 		return
 	}
-	e.loop.cancel()
-	<-e.loop.done
-	e.loop = nil
+	(*l).cancel()
+	<-(*l).done
+	*l = nil
 }
 
 // runJob is the scheduler's RunFunc.
 func (e *engine) runJob(ctx context.Context, job planner.Job) {
 	r := e.currentRunner()
 	if r == nil {
+		return
+	}
+	if job.Event != nil {
+		if sink := e.events.Load(); sink != nil {
+			e.recordEvent(ctx, r.exec.RunEvent(ctx, job, &e.plan.windows, sink.limits), sink)
+		}
 		return
 	}
 	e.record(ctx, r.exec.Run(ctx, job))
@@ -599,8 +738,52 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 	})
 }
 
+// recordEvent counts the result of an event run that is still planned on the window it began on, moves
+// that window past an ok or capped run and hands that run's records to sink's queue.
+func (e *engine) recordEvent(ctx context.Context, res executor.Result, sink *eventSink) {
+	if ctx.Err() != nil {
+		return
+	}
+	job := res.Job
+	logger := log.FromContext(ctx).GetLogger()
+	e.plan.whileEventPlanned(job, func(sensitive bool) {
+		switch res.Outcome {
+		case selfmetrics.OutcomeOK, selfmetrics.OutcomeCapped:
+			// A false predicate reads no window; a window replaced in flight belongs to a job counted anew.
+			if res.Event != nil && !e.plan.windows.Finish(res.Event, runQueue{ctx: ctx, sink: sink}, sink.limits.MaxOverlapHashes, e.stats) {
+				return
+			}
+			e.eventErrs.Succeeded(logger, job.Query, job.Database)
+		case selfmetrics.OutcomeSkipped:
+			switch {
+			case errors.Is(res.Err, planner.ErrSuperuser):
+				e.requestFacts()
+			case errors.Is(res.Err, pg.ErrNoSlot):
+				e.eventErrs.Failed(logger, job.Query, job.Database, res.Outcome, res.Err, sensitive)
+			}
+		case selfmetrics.OutcomeError, selfmetrics.OutcomeTimeout, selfmetrics.OutcomeDenied:
+			if res.Err != nil {
+				e.eventErrs.Failed(logger, job.Query, job.Database, res.Outcome, res.Err, sensitive)
+			}
+		}
+		if res.ConnectionLost {
+			e.requestFacts()
+		}
+		e.stats.EventRun(job.Query, job.Database, res.Outcome, res.Started)
+	})
+}
+
 // skipped is the scheduler's SkipFunc. It only counts: the slow run it follows has just stored its result.
 func (e *engine) skipped(job planner.Job, missed int) {
+	if job.Event != nil {
+		e.plan.whileEventPlanned(job, func(bool) {
+			now := e.clk.Now()
+			for range missed {
+				e.stats.EventRun(job.Query, job.Database, selfmetrics.OutcomeSkipped, now)
+			}
+		})
+		return
+	}
 	e.plan.whilePlanned(job, func(bool) {
 		now := e.clk.Now()
 		for range missed {

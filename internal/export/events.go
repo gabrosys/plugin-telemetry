@@ -165,6 +165,26 @@ func (q *EventQueue) head() []EventRecord {
 	return q.recs[q.sent:len(q.recs):len(q.recs)]
 }
 
+// next copies the oldest records that go in one request, out of the n oldest: at most maxRecords, and at least
+// one, within maxBytes by record size. It returns them and their queries and databases; the copies keep no
+// array of the queue alive.
+func (q *EventQueue) next(n, maxRecords, maxBytes int) ([]sdklog.Record, []selfmetrics.QueryDatabase) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	recs := q.recs[q.sent : q.sent+n]
+	k, size := 0, 0
+	for k < len(recs) && k < maxRecords && (k == 0 || size+recs[k].Size <= maxBytes) {
+		size += recs[k].Size
+		k++
+	}
+	batch := make([]sdklog.Record, k)
+	keys := make([]selfmetrics.QueryDatabase, k)
+	for i, r := range recs[:k] {
+		batch[i], keys[i] = r.Record, selfmetrics.QueryDatabase{Query: r.Query, Database: r.Database}
+	}
+	return batch, keys
+}
+
 // remove drops the n oldest records, and compacts the array once its sent slots pass half of it.
 func (q *EventQueue) remove(n int) {
 	if n == 0 {

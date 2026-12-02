@@ -76,8 +76,8 @@ func (l *EventLoop) drain(ctx context.Context) {
 	// The records queued now; later ones wait for the next drain.
 	left := len(l.queue.head())
 	for left > 0 {
-		recs := l.queue.head()[:left]
-		done, stop := l.send(ctx, recs[:l.request(recs)])
+		batch, keys := l.queue.next(left, l.maxRecords, l.exp.maxRequest())
+		done, stop := l.send(ctx, batch, keys)
 		l.queue.remove(done)
 		left -= done
 		if stop {
@@ -86,29 +86,14 @@ func (l *EventLoop) drain(ctx context.Context) {
 	}
 }
 
-// request returns how many of the first records go in one request: at most maxRecords, and at least
-// one, within the request cap by record size.
-func (l *EventLoop) request(recs []EventRecord) int {
-	n, size := 0, 0
-	for n < len(recs) && n < l.maxRecords && (n == 0 || size+recs[n].Size <= l.exp.maxRequest()) {
-		size += recs[n].Size
-		n++
-	}
-	return n
-}
-
-// send exports recs and returns how many leave the queue: all of them once accepted, rejected or
+// send exports batch, whose records came from the queries and databases keys, and returns how many leave the queue: all of them once accepted, rejected or
 // refused for good, none on a transient failure, which stops the export. A request the SDK refuses
 // as too large is sent in two halves.
-func (l *EventLoop) send(ctx context.Context, recs []EventRecord) (done int, stop bool) {
+func (l *EventLoop) send(ctx context.Context, batch []sdklog.Record, keys []selfmetrics.QueryDatabase) (done int, stop bool) {
 	logger := log.FromContext(ctx)
-	batch := make([]sdklog.Record, len(recs))
-	for i := range recs {
-		batch[i] = recs[i].Record
-	}
 	err := l.exp.export(ctx, batch)
 	rec := selfmetrics.ExportRecord{
-		Outcome: selfmetrics.OutcomeOK, At: l.clk.Now(), Points: len(recs),
+		Outcome: selfmetrics.OutcomeOK, At: l.clk.Now(), Points: len(batch),
 		ComponentType: l.exp.ComponentType(), ServerAddress: l.exp.address, ServerPort: l.exp.port,
 	}
 	errorType, rejected := Classify(err)
@@ -116,14 +101,14 @@ func (l *EventLoop) send(ctx context.Context, recs []EventRecord) (done int, sto
 	case err == nil:
 		l.recovered(logger)
 	case errorType == errorTypeRejected:
-		rec.Rejected = min(rejected, len(recs))
+		rec.Rejected = min(rejected, len(batch))
 		l.failed(errorType, func() { logger.Info("event export partially rejected", "rejected", rejected, "error", err.Error()) })
-	case errorType == errorTypeTooLarge && len(recs) > 1:
-		half := (len(recs) + 1) / 2
-		if done, stop = l.send(ctx, recs[:half]); stop {
+	case errorType == errorTypeTooLarge && len(batch) > 1:
+		half := (len(batch) + 1) / 2
+		if done, stop = l.send(ctx, batch[:half], keys[:half]); stop {
 			return done, true
 		}
-		rest, stop := l.send(ctx, recs[half:])
+		rest, stop := l.send(ctx, batch[half:], keys[half:])
 		return done + rest, stop
 	default:
 		rec.Outcome, rec.ErrorType = selfmetrics.OutcomeError, errorType
@@ -134,16 +119,16 @@ func (l *EventLoop) send(ctx context.Context, recs []EventRecord) (done int, sto
 			return 0, true
 		}
 		dropped := map[selfmetrics.QueryDatabase]int{}
-		for _, r := range recs {
-			dropped[selfmetrics.QueryDatabase{Query: r.Query, Database: r.Database}]++
+		for _, k := range keys {
+			dropped[k]++
 		}
 		for k, n := range dropped {
 			l.stats.EventDropped(k.Query, k.Database, dropExport, n)
 		}
-		return len(recs), false
+		return len(batch), false
 	}
 	l.stats.EventExport(rec)
-	return len(recs), false
+	return len(batch), false
 }
 
 // failed logs with logFn unless the last failed request had the same error type.

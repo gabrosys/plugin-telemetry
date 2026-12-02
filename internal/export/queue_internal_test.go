@@ -1,13 +1,18 @@
 package export
 
 import (
+	"context"
 	"runtime"
+	"time"
 	"unsafe"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	clocktesting "k8s.io/utils/clock/testing"
 
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
+	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
 
 // heapAlloc is the heap in use; the second GC empties the sync.Pool victim caches.
@@ -19,7 +24,75 @@ func heapAlloc() uint64 {
 	return s.HeapAlloc
 }
 
+// blockingExporter signals each Export on started and returns once release is closed.
+type blockingExporter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (e *blockingExporter) Export(context.Context, []sdklog.Record) error {
+	e.started <- struct{}{}
+	<-e.release
+	return nil
+}
+
+func (*blockingExporter) Shutdown(context.Context) error { return nil }
+
+func (*blockingExporter) ForceFlush(context.Context) error { return nil }
+
 var _ = Describe("The event queue's backing array", Serial, func() {
+	It("holds no slot of a moved array while a request is sent", func() {
+		const slot = int(unsafe.Sizeof(EventRecord{}))
+		records := func(n int) []EventRecord {
+			recs := make([]EventRecord, n)
+			for i := range recs {
+				recs[i].Size = slot
+			}
+			return recs
+		}
+		q := NewEventQueue(1<<30, selfmetrics.NewStats())
+		exp := &blockingExporter{started: make(chan struct{}), release: make(chan struct{})}
+		l := NewEventLoop(q, &LogExporter{
+			link: link{s: settings.Exporter{Protocol: settings.ProtocolHTTP, Interval: time.Hour}}, exp: exp,
+		}, clocktesting.NewFakeClock(time.Now()), nil, selfmetrics.NewStats(), time.Minute, 1)
+
+		before := heapAlloc()
+		Expect(q.Enqueue(records(2000))).To(BeTrue())
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			l.drain(context.Background())
+		}()
+		<-exp.started
+		// Enqueue moves the queue to a new array while the first request is sent.
+		q.mu.Lock()
+		old := cap(q.recs)
+		q.mu.Unlock()
+		for moved := false; !moved; {
+			Expect(q.Enqueue(records(1))).To(BeTrue())
+			q.mu.Lock()
+			moved = cap(q.recs) != old
+			q.mu.Unlock()
+		}
+		growth := int64(heapAlloc()) - int64(before)
+		q.mu.Lock()
+		held := q.held()
+		q.mu.Unlock()
+		Expect(growth).To(BeNumerically(">", 0))
+		Expect(growth).To(BeNumerically("<=", held+64<<10))
+
+		close(exp.release)
+		for {
+			select {
+			case <-exp.started:
+				continue
+			case <-drained:
+			}
+			break
+		}
+		runtime.KeepAlive(q)
+	})
+
 	It("keeps no sent slot after a partial export and a refill", func() {
 		const slot = int(unsafe.Sizeof(EventRecord{}))
 		records := func(n int) []EventRecord {

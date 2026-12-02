@@ -8,8 +8,6 @@ import (
 	"slices"
 	"sort"
 	"unicode/utf8"
-
-	"github.com/Masterminds/semver/v3"
 )
 
 // DefaultMaxLabelValueLength is the label limit RowSamples applies when it is given none.
@@ -60,10 +58,10 @@ func (d *Definition) CheckColumns(columns []string) error {
 }
 
 // RowSamples converts one row of database/sql-style values. A label failure drops the whole row;
-// a value failure drops only that sample. A nil server runs every column; a maxLabelValueLength
-// of zero or less means DefaultMaxLabelValueLength.
+// a value failure drops only that sample. A maxLabelValueLength of zero or less means
+// DefaultMaxLabelValueLength.
 func (d *Definition) RowSamples(
-	columns []string, values []any, server *semver.Version, maxLabelValueLength int,
+	columns []string, values []any, maxLabelValueLength int,
 ) (samples []Sample, dropped map[DropReason]int) {
 	dropped = make(map[DropReason]int)
 
@@ -87,9 +85,6 @@ func (d *Definition) RowSamples(
 	for _, name := range slices.Sorted(maps.Keys(d.Columns)) {
 		column := d.Columns[name]
 		if column.Role != RoleValue {
-			continue
-		}
-		if server != nil && column.Versions != nil && !column.Versions.Check(server) {
 			continue
 		}
 

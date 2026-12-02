@@ -23,9 +23,9 @@ _Appears in:_
 | `usage` _string_ | Usage is what the column is: a LABEL of every metric of the query, a COUNTER (a cumulative sum), a<br />GAUGE, a HISTOGRAM, a MAPPEDMETRIC whose text is turned into a number through MetricMapping, a<br />DURATION whose Go duration text, such as 1.5s, is turned into milliseconds, or DISCARD to ignore it. | Enum: [LABEL COUNTER GAUGE HISTOGRAM MAPPEDMETRIC DURATION DISCARD] <br /> |
 | `description` _string_ | Description is the metric's description. A LABEL or DISCARD column does not use it. | Optional: \{\} <br /> |
 | `metric_mapping` _object (keys:string, values:float)_ | MetricMapping maps the text values of a MAPPEDMETRIC column to numbers. A value it does not list<br />drops that sample. | MaxProperties: 256 <br />Optional: \{\} <br /> |
-| `metrics_mapping` _object (keys:string, values:float)_ | MetricsMapping is MetricMapping under the other spelling, the one CloudNativePG's documentation<br />uses. MetricMapping wins when both are set. | MaxProperties: 256 <br />Optional: \{\} <br /> |
+| `metrics_mapping` _object (keys:string, values:float)_ | MetricsMapping is the spelling CloudNativePG's documentation uses. It is ignored, because<br />CloudNativePG's code reads only metric_mapping. | MaxProperties: 256 <br />Optional: \{\} <br /> |
 | `name` _string_ | Name replaces the column name in the metric name: `cnpg_<query name>_<name>`. A DURATION metric<br />also ends in _milliseconds. | Optional: \{\} <br /> |
-| `pg_version` _string_ | PgVersion is a semantic version range of PostgreSQL servers. On another version, the metric of a<br />value column is not exported, but the column must still be in the result. It has no effect on a<br />LABEL or DISCARD column. An invalid range is ignored with a warning, as if the field were empty.<br />When empty, the column applies to every version. | Optional: \{\} <br /> |
+| `pg_version` _string_ | PgVersion is parsed and ignored, as in CloudNativePG, whose collector never uses it. A range that<br />does not parse gets a load warning. | Optional: \{\} <br /> |
 
 #### EnvFromSource
 
@@ -48,7 +48,7 @@ _Appears in:_
 
 | Field | Description | Validation |
 | --- | --- | --- |
-| `queries` _string array_ | Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern. | MaxItems: 64 <br />Optional: \{\} <br /> |
+| `queries` _string array_ | Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern.<br />The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,<br />so `builtin/*` selects them. | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `metrics` _string array_ | Metrics lists full metric names to drop, such as cnpg_pg_stat_database_xact_commit. A name may be<br />a Go path.Match pattern. A query whose metrics are all dropped does not run. | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `databases` _string array_ | Databases lists database names to skip: no query runs in them. A name may be a Go path.Match pattern. | MaxItems: 64 <br />Optional: \{\} <br /> |
 
@@ -213,7 +213,7 @@ _Appears in:_
 | `primary` _boolean_ | Primary runs the query on the primary only, and skips it on a replica. The default is false. | Optional: \{\} <br /> |
 | `cache_seconds` _integer_ | CacheSeconds is the minimum number of seconds between two runs of the query. A shorter interval is<br />raised to this value. The default is 0, no minimum. | Minimum: 0 <br />Optional: \{\} <br /> |
 | `runonserver` _string_ | RunOnServer is a semantic version range of PostgreSQL servers the query runs on, such as<br />">=15.0.0". A query with an invalid range is disabled. When empty, it runs on every version. | Optional: \{\} <br /> |
-| `target_databases` _string array_ | TargetDatabases lists the databases to run the query in. A name with *, ? or [ is a Go path.Match<br />pattern matched against the databases that accept connections, are not templates, let the<br />monitoring role CONNECT and have valid UTF-8 names. When empty, the query runs in the<br />Cluster's application database, which is postgres when the bootstrap sets none. | MaxItems: 64 <br />Optional: \{\} <br /> |
+| `target_databases` _string array_ | TargetDatabases lists the databases to run the query in. A name with *, ?, [ or ] is a Go path.Match<br />pattern matched against the databases that accept connections, are not templates, let the<br />monitoring role CONNECT and have valid UTF-8 names. When empty, the query runs in the<br />Cluster's application database, which is postgres when the bootstrap sets none. | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `name` _string_ | Name replaces the query key in the metric names: `cnpg_<name>_<column>`. | Optional: \{\} <br /> |
 
 #### QueryGroup
@@ -227,7 +227,7 @@ _Appears in:_
 | --- | --- | --- |
 | `name` _string_ | Name identifies the group. It is unique in the list. | MinLength: 1 <br /> |
 | `interval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Interval is how often the group's queries run. At least 1s. The default is spec.metrics.defaultInterval.<br />A query whose cache_seconds is higher runs at that interval instead. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
-| `queries` _string array_ | Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under<br />which the query is defined, not its name field. A query that several groups match uses the first<br />of them in the list. | MaxItems: 64 <br />MinItems: 1 <br /> |
+| `queries` _string array_ | Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under<br />which the query is defined, not its name field. A query that several groups match uses the first<br />of them in the list.<br />The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,<br />so `builtin/*` selects them. | MaxItems: 64 <br />MinItems: 1 <br /> |
 
 #### TelemetryExporter
 

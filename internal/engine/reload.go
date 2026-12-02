@@ -45,8 +45,9 @@ type replanner struct {
 	generation uint64
 	digest     string // of the settings bytes, the sources and the exporter files the last reload read
 
-	mu      sync.RWMutex            // guards planned; whilePlanned holds it while a result is written
-	planned map[snapshot.Key]string // the fingerprint of each planned job
+	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
+	planned   map[snapshot.Key]string // the fingerprint of each planned job
+	sensitive map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
 }
 
 func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {
@@ -59,7 +60,6 @@ func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, e
 // a not-ready input (ErrNotReady) also leaves the digest and the load counts alone.
 func (e *engine) reload(ctx context.Context) error {
 	r, read := e.plan, e.cfg.ReadFile
-	logger := log.FromContext(ctx)
 
 	// The settings and each file enter the digest before they are read, so a change during the load triggers another one.
 	h := sha256.New()
@@ -101,10 +101,18 @@ func (e *engine) reload(ctx context.Context) error {
 	if d == r.digest {
 		return nil
 	}
-	// A failed apply keeps this digest: safe only while every apply failure depends on digested inputs.
+	// A failed apply keeps this digest: safe only while every apply failure depends on digested inputs. A panic clears it.
 	r.digest = d
+	err = e.load(ctx, s, cur, exporterDigest)
+	// Counted after the load, so a reload that panics counts only the error the control loop records.
 	r.stats.ConfigLoad(r.cfg.Name(), selfmetrics.OutcomeOK, 0)
+	return err
+}
 
+// load loads the sources of s, defines the queries, applies, commits and replans in place of cur.
+func (e *engine) load(ctx context.Context, s settings.Settings, cur *configuration, exporterDigest string) error {
+	r, read := e.plan, e.cfg.ReadFile
+	logger := log.FromContext(ctx)
 	if r.loader == nil {
 		r.loader = sources.NewLoader(read, s.Sources, r.cfg.Sensitive)
 	} else {
@@ -144,9 +152,11 @@ func (e *engine) reload(ctx context.Context) error {
 	return nil
 }
 
-// recordLoad counts and logs the outcome of each source.
+// recordLoad counts and logs the outcome of each source and drops the series of the sources gone.
 func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
+	keep := map[string]bool{r.cfg.Name(): true}
 	for _, st := range res.Status {
+		keep[st.Source] = true
 		r.stats.ConfigLoad(st.Source, loadOutcome(st.Outcome), len(st.Duplicates))
 		switch st.Outcome {
 		case sources.OutcomeMissing:
@@ -162,6 +172,7 @@ func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
 			logger.Warning("query source overrides earlier queries", "source", st.Source, "queries", st.Duplicates)
 		}
 	}
+	r.stats.RetainSources(keep)
 }
 
 // loadOutcome maps the outcome of a source to the self-metric outcome: ok, denied, or error.
@@ -267,8 +278,16 @@ func (r *replanner) publish(ctx context.Context, p planner.Plan) {
 		planned[snapshot.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
 		keep[selfmetrics.QueryDatabase{Query: j.Query, Database: j.Database}] = true
 	}
+	sensitive := map[string]bool{}
+	if r.current != nil {
+		for _, e := range r.current.result.Entries {
+			if r.cfg.Sensitive(e.Source) {
+				sensitive[e.Key] = true
+			}
+		}
+	}
 
-	r.setPlanned(p, planned, keep)
+	r.setPlanned(p, planned, sensitive, keep)
 
 	logger := log.FromContext(ctx)
 	for _, s := range p.Skips {
@@ -279,10 +298,10 @@ func (r *replanner) publish(ctx context.Context, p planner.Plan) {
 }
 
 // setPlanned makes planned the planned jobs and drops what p no longer has, while no result is written.
-func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, keep map[selfmetrics.QueryDatabase]bool) {
+func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, sensitive map[string]bool, keep map[selfmetrics.QueryDatabase]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.planned = planned
+	r.planned, r.sensitive = planned, sensitive
 	for _, j := range p.Jobs {
 		r.stats.QueryInterval(j.Query, j.Interval)
 	}
@@ -298,12 +317,13 @@ func (r *replanner) setPlanned(p planner.Plan, planned map[snapshot.Key]string, 
 	})
 }
 
-// whilePlanned calls fn if job is in the plan with its fingerprint, and holds off replans until fn returns.
-func (r *replanner) whilePlanned(job planner.Job, fn func()) {
+// whilePlanned calls fn, with whether job's source is sensitive, if job is in the plan with its fingerprint,
+// and holds off replans until fn returns.
+func (r *replanner) whilePlanned(job planner.Job, fn func(sensitive bool)) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if fp, ok := r.planned[snapshot.Key{Query: job.Query, Database: job.Database}]; ok && fp == job.Fingerprint {
-		fn()
+		fn(r.sensitive[job.Query])
 	}
 }
 

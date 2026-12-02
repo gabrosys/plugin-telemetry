@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-logr/logr"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -47,7 +46,7 @@ var _ = Describe("Run", func() {
 			1, clk, logr.Logger{}, 0)
 		pool.Close()
 
-		res := executor.New(pool, limits, func() *semver.Version { return nil }, clk).
+		res := executor.New(pool, limits, clk).
 			Run(ctx, planner.Job{Query: "q", Database: "app", Fingerprint: "f"})
 		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeSkipped))
 		Expect(res.Err).To(MatchError(pg.ErrPoolClosed))

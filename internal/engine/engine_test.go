@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
@@ -27,6 +28,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/plugin-telemetry/internal/version"
 	"github.com/gabrosys/plugin-telemetry/test/otlptest"
 )
 
@@ -62,6 +64,38 @@ var _ = Describe("The meter provider", func() {
 			}
 		}
 		Expect(queries).To(HaveLen(3000))
+	})
+})
+
+var _ = Describe("An export", func() {
+	It("exports one instrumentation scope", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, primary)
+		withBuiltin := func() (otlptest.Request, bool) {
+			for _, req := range h.requests() {
+				if len(requestPoints(req, "cnpg_collector_postgres_version")) > 0 {
+					return req, true
+				}
+			}
+			return otlptest.Request{}, false
+		}
+		h.advance(func() bool { _, ok := withBuiltin(); return ok })
+		req, _ := withBuiltin()
+
+		var scopes []string
+		var names []string
+		for _, rm := range req.Metrics.GetResourceMetrics() {
+			for _, sm := range rm.GetScopeMetrics() {
+				if sm.GetScope().GetName() != export.ScopeName {
+					continue
+				}
+				scopes = append(scopes, sm.GetScope().GetVersion())
+				for _, m := range sm.GetMetrics() {
+					names = append(names, m.GetName())
+				}
+			}
+		}
+		Expect(scopes).To(Equal([]string{version.Version}))
+		Expect(names).To(ContainElements("cnpg_collector_postgres_version", "cnpg_otel_config_info"))
 	})
 })
 
@@ -374,18 +408,18 @@ var _ = DescribeTable("FactsTimeout",
 // clusterConfig is a memConfig that watches the instance's Cluster, as kubesource.Source does.
 type clusterConfig struct {
 	*memConfig
-	cluster atomic.Pointer[apiv1.Cluster]
+	cluster atomic.Pointer[builtin.Cluster]
 }
 
-func (c *clusterConfig) Cluster() (*apiv1.Cluster, bool) {
+func (c *clusterConfig) Cluster() (*builtin.Cluster, bool) {
 	cl := c.cluster.Load()
 	return cl, cl != nil
 }
 
 // builtinCluster is Cluster c: 2 instances, sync 1/1, c-1 the current primary, a 1Gi WAL volume, both
 // instances on one node.
-func builtinCluster() *apiv1.Cluster {
-	c := &apiv1.Cluster{}
+func builtinCluster() *builtin.Cluster {
+	c := &builtin.Cluster{}
 	c.Name = "c"
 	c.Spec.Instances = 2
 	c.Spec.MinSyncReplicas = 1
@@ -443,6 +477,7 @@ func builtinValues() []builtinValue {
 		{series{"cnpg_collector_replica_mode", none}, 0},
 		{fencingOn, 0},
 		{series{"cnpg_collector_nodes_used", none}, 1},
+		{series{"cnpg_collector_replicas_diverged", none}, 0},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "min"}}, 1},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "max"}}, 1},
 		{series{"cnpg_collector_sync_replicas", map[string]string{"value": "expected"}}, 1},

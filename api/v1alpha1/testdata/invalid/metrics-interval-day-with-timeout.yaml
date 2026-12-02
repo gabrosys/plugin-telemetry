@@ -1,0 +1,12 @@
+# want: interval must be a Go duration, such as 30s, 1m30s or 500ms
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+    timeout: 5s
+  metrics:
+    interval: 1d

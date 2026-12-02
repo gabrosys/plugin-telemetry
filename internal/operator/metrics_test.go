@@ -211,6 +211,51 @@ var _ = Describe("PluginMetrics", func() {
 		}))
 		Expect(names).To(ContainElements(hookCalls, hookDuration))
 	}, SpecTimeout(30*time.Second))
+
+	It("exports its own export stats", func(ctx SpecContext) {
+		srv := otlptest.NewHTTP(nil)
+		DeferCleanup(srv.Close)
+		s, _, err := operator.MetricsExporter(srv.URL, time.Second)
+		Expect(err).NotTo(HaveOccurred())
+
+		m := operator.NewPluginMetrics()
+		m.Hook(ctx, "lifecycle", "evaluate", "unchanged", time.Millisecond)
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- m.Run(runCtx, s) }()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(done).Should(Receive(Succeed()))
+		})
+
+		// The first export's outcome shows in the second.
+		Eventually(func() int { return len(srv.Requests()) }).WithTimeout(10 * time.Second).Should(BeNumerically(">=", 2))
+		okExports := -1.0
+		var names []string
+		for _, rm := range srv.Requests()[1].Metrics.GetResourceMetrics() {
+			for _, sm := range rm.GetScopeMetrics() {
+				for _, met := range sm.GetMetrics() {
+					names = append(names, met.GetName())
+					if met.GetName() != "cnpg_otel_exports_total" {
+						continue
+					}
+					for _, dp := range met.GetSum().GetDataPoints() {
+						attrs := dp.GetAttributes()
+						if len(attrs) == 1 && attrs[0].GetKey() == "outcome" && attrs[0].GetValue().GetStringValue() == "ok" {
+							okExports = float64(dp.GetAsInt())
+						}
+					}
+				}
+			}
+		}
+		Expect(names).To(ContainElements(
+			"cnpg_otel_exports_total",
+			"cnpg_otel_last_export_success_timestamp_seconds",
+			"otel.sdk.exporter.metric_data_point.exported",
+			"otel.sdk.exporter.operation.duration",
+		))
+		Expect(okExports).To(Equal(1.0))
+	}, SpecTimeout(30*time.Second))
 })
 
 var _ = Describe("MetricsExporter", func() {

@@ -2,7 +2,9 @@
 
 ## Engine
 
-Metrics the sidecar in each instance Pod reports about itself.
+Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list.
+
+Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_timestamp` and its cache metrics `cnpg_cache_hits` and `cnpg_cache_miss`, which describe its 30 s query cache; `cnpg_otel_query_runs_total` and `cnpg_otel_query_last_success_timestamp_seconds` cover the same ground per query. CNPG's `process_*` metrics have no counterpart. In place of its `go_*` metrics, the sidecar exports its own Go runtime metrics under their OpenTelemetry names (`go.*`). The sidecar's sessions show in `pg_stat_activity` with `application_name` `cnpg_otel_engine`.
 
 | Name | Instrument | Unit | Attributes | Description |
 |---|---|---|---|---|
@@ -11,16 +13,12 @@ Metrics the sidecar in each instance Pod reports about itself.
 | `cnpg_otel_query_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of a query with outcome ok, zero rows included. |
 | `cnpg_otel_query_interval_seconds` | gauge | `s` | `query` | Effective run interval of a query. |
 | `cnpg_otel_query_capped_series` | gauge | `{series}` | `query`, `database` | Series a capped query would have produced in its last run. |
-| `cnpg_otel_query_dropped_series_total` | counter | `{series}` | `query`, `database`, `reason` | Series dropped from a query, by reason. |
-| `cnpg_otel_series` | gauge | `{series}` |  | Series currently held for export. |
+| `cnpg_otel_query_dropped_series_total` | counter | `{series}` | `query`, `database`, `reason` | Series dropped from a query, by reason (conversion, label, label_too_long, duplicate). |
+| `cnpg_otel_series` | gauge | `{series}` |  | Series currently held in the snapshot for export. The built-ins computed from the Cluster and the facts round are not counted. |
 | `cnpg_otel_config_loads_total` | counter | `{load}` | `source`, `outcome` | Configuration loads by source and outcome (ok, error, denied). |
 | `cnpg_otel_config_duplicate_queries_total` | counter | `{query}` | `source` | Duplicate query names found while loading a source. |
 | `cnpg_otel_config_info` | gauge |  | `generation`, `hash` | Always 1; the active configuration generation and hash are attributes. |
-| `cnpg_otel_check` | gauge |  | `check` | 1 if a live check holds, 0 otherwise, from the last facts round (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the sidecar's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the sidecar then runs no query. |
-| `cnpg_otel_exports_total` | counter | `{export}` | `outcome` | Export operations by outcome (ok, error, skipped). |
-| `cnpg_otel_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last successful export. |
-| `otel.sdk.exporter.metric_data_point.exported` | counter | `{data_point}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Data points an export operation sent; rejected points count as failed with error.type=rejected. error.type is set only on failure. |
-| `otel.sdk.exporter.operation.duration` | histogram | `s` | `error.type`, `http.response.status_code`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Duration of an export operation after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP. |
+| `cnpg_otel_check` | gauge |  | `check` | 1 if a live check holds, 0 otherwise, from the last facts round that reached PostgreSQL (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the sidecar's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the sidecar then runs no query. |
 | `cnpg_collector_collections_total` | counter |  |  | Total number of times PostgreSQL was accessed for metrics. |
 | `cnpg_collector_collection_errors_total` | counter |  | `collector` | Total errors occurred accessing PostgreSQL for metrics. |
 | `cnpg_collector_last_collection_error` | gauge |  |  | 1 if the last collection ended with error, 0 otherwise. |
@@ -35,3 +33,14 @@ Metrics the plugin process reports about itself. They are exported only when `op
 | `cnpg_otel_plugin_hook_calls_total` | counter | `{call}` | `service`, `operation`, `outcome` | Hook calls by service (lifecycle, operator), operation (create, evaluate, set_status) and outcome (patched, unchanged, skipped, error, noop, status). Error is a failed call, including a Pod that could not get the sidecar. |
 | `cnpg_otel_plugin_hook_duration_seconds` | histogram | `s` | `service`, `operation` | Duration of hook calls, in a single bucket. |
 | `cnpg_otel_plugin_identity_reconciles_total` | counter | `{reconcile}` | `outcome`, `reason` | Identity controller reconciles by outcome (ok, error); an error carries the reason, the Kubernetes API status reason (Forbidden, AlreadyExists, ...), Timeout for a deadline, or Unknown. |
+
+## Export
+
+Metrics the sidecar and the plugin each report about their own OTLP exports, under the resource of the process that exports.
+
+| Name | Instrument | Unit | Attributes | Description |
+|---|---|---|---|---|
+| `cnpg_otel_exports_total` | counter | `{export}` | `outcome` | Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped. |
+| `cnpg_otel_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last export request with at least one point the backend accepted. |
+| `otel.sdk.exporter.metric_data_point.exported` | counter | `{data_point}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure. |
+| `otel.sdk.exporter.operation.duration` | histogram | `s` | `error.type`, `http.response.status_code`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Duration of an export request after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP. |

@@ -14,7 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// CNPG's instance metrics port and path (pkg/management/url/url.go:34,70 at v1.30.1).
+// CNPG's instance metrics port and path (pkg/management/url/url.go:34,70 at v1.30.2).
 const (
 	cnpgMetricsPort = "9187"
 	cnpgMetricsPath = "/metrics"
@@ -39,7 +39,7 @@ func ScrapeCNPG(ctx context.Context, cfg *rest.Config, pod types.NamespacedName)
 // resourceVersion setting targetPrimary, targetPrimaryTimestamp (RFC3339Micro, now), phase "Switchover in progress",
 // phaseReason "Switching over to <target>" and the Ready condition False. It leaves out promote.go's guards: it
 // patches even when target is already the targetPrimary, is fenced, or has no Pod.
-// Ported from CloudNativePG v1.30.1 internal/cmd/plugin/promote/promote.go and pkg/resources/status/transactions.go.
+// Ported from CloudNativePG v1.30.2 internal/cmd/plugin/promote/promote.go and pkg/resources/status/transactions.go.
 func Switchover(ctx context.Context, c client.Client, cluster *apiv1.Cluster, target string) error {
 	patched := cluster.DeepCopy()
 	patched.Status.TargetPrimary = target

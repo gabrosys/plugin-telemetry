@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"runtime/debug"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,6 +17,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/safe"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
@@ -50,19 +49,18 @@ type Result struct {
 	Duration       time.Duration
 }
 
-// Executor runs jobs on the connections of a pool.
+// Executor runs jobs on the connections of a pool. Build it with New.
 type Executor struct {
 	pool   *pg.Pool
 	limits settings.Limits
-	server func() *semver.Version
 	clk    clock.PassiveClock
 	// cancel asks the server to stop the statement running on conn.
 	cancel func(context.Context, *pgx.Conn) error
 }
 
-// New returns an Executor; server returns the version of the connected server, nil when unknown.
-func New(pool *pg.Pool, limits settings.Limits, server func() *semver.Version, clk clock.PassiveClock) *Executor {
-	return &Executor{pool: pool, limits: limits, server: server, clk: clk, cancel: cancelStatement}
+// New returns an Executor.
+func New(pool *pg.Pool, limits settings.Limits, clk clock.PassiveClock) *Executor {
+	return &Executor{pool: pool, limits: limits, clk: clk, cancel: cancelStatement}
 }
 
 // Classify maps an error to an outcome: SQLSTATE 57014 or 55P03, or a context deadline, is timeout;
@@ -90,17 +88,20 @@ func Classify(err error) selfmetrics.Outcome {
 // Run executes job and never panics; a panic becomes an error result.
 func (e *Executor) Run(ctx context.Context, job planner.Job) (res Result) {
 	res = Result{Job: job, Started: e.clk.Now(), Dropped: map[queries.DropReason]int{}}
-	defer func() {
-		if r := recover(); r != nil {
-			res.Outcome = selfmetrics.OutcomeError
-			res.Err = fmt.Errorf("panic in query %s on %s: %v", job.Query, job.Database, r)
-			res.Samples = nil
-			logCleanup(ctx, job, "recover a panic in a run", res.Err, "stack", string(debug.Stack()))
-		}
-		res.Duration = e.clk.Since(res.Started)
-	}()
+	defer func() { res.Duration = e.clk.Since(res.Started) }()
 
-	if pastDeadline, err := e.run(ctx, job, &res); err != nil {
+	var (
+		pastDeadline bool
+		err          error
+	)
+	site := "query " + job.Query + " on " + job.Database
+	if safe.Call(log.FromContext(ctx).GetLogger(), site, func() { pastDeadline, err = e.run(ctx, job, &res) }) {
+		res.Outcome = selfmetrics.OutcomeError
+		res.Err = fmt.Errorf("panic in %s", site)
+		res.Samples = nil
+		return res
+	}
+	if err != nil {
 		res.Outcome = Classify(err)
 		if res.Outcome != selfmetrics.OutcomeTimeout && pastDeadline {
 			res.Outcome = selfmetrics.OutcomeTimeout
@@ -261,7 +262,6 @@ func (e *Executor) collect(ctx context.Context, tx pgx.Tx, job planner.Job, res 
 		fields    []pgconn.FieldDescription
 		columns   []string
 		typeMap   = tx.Conn().TypeMap()
-		server    = e.server()
 		seen      = map[string]struct{}{}
 		series    int
 		rowCount  int
@@ -300,7 +300,7 @@ func (e *Executor) collect(ctx context.Context, tx pgx.Tx, job planner.Job, res 
 		if err != nil {
 			return false, fmt.Errorf("read row %d: %w", rowCount, err)
 		}
-		samples, dropped := job.Def.RowSamples(columns, values, server, e.limits.MaxLabelValueLength)
+		samples, dropped := job.Def.RowSamples(columns, values, e.limits.MaxLabelValueLength)
 		for reason, n := range dropped {
 			res.Dropped[reason] += n
 		}
@@ -356,9 +356,8 @@ func cancelStatement(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // logCleanup logs an error that does not change the outcome of the run.
-func logCleanup(ctx context.Context, job planner.Job, msg string, err error, kv ...any) {
-	kv = append([]any{"query", job.Query, "database", job.Database, "error", err.Error()}, kv...)
-	log.FromContext(ctx).GetLogger().V(1).Info(msg, kv...)
+func logCleanup(ctx context.Context, job planner.Job, msg string, err error) {
+	log.FromContext(ctx).GetLogger().V(1).Info(msg, "query", job.Query, "database", job.Database, "error", err.Error())
 }
 
 // connectionFailed reports whether the connection broke: pgx closes the connection on a network error.

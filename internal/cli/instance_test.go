@@ -17,6 +17,9 @@ import (
 
 var _ = Describe("instance command", func() {
 	It("returns nil when its context is cancelled", func() {
+		for _, name := range []string{"NAMESPACE", "CLUSTER_NAME", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"} {
+			GinkgoT().Setenv(name, "")
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cmd := cli.NewRootCommand()
 		cmd.SetOut(io.Discard)

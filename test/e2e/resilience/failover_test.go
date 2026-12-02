@@ -50,11 +50,12 @@ func (s *suite) newestPluginPod(ctx context.Context, since time.Time) (string, e
 	return pod, nil
 }
 
+// fault breaks a plugin replica and may return a check that runs right after the primary's delete.
+type fault func(ctx context.Context, plugin *corev1.Pod) (afterDelete func(ctx context.Context))
+
 // failover applies fault to the plugin replica with the newest hook call, deletes the primary and returns
 // the old primary, the new one and the time from the delete's return until the new one is a ready endpoint of -rw.
-func (s *suite) failover(
-	ctx context.Context, fault func(ctx context.Context, plugin *corev1.Pod),
-) (oldPrimary, newPrimary string, took time.Duration) {
+func (s *suite) failover(ctx context.Context, apply fault) (oldPrimary, newPrimary string, took time.Duration) {
 	GinkgoHelper()
 
 	s.healthy(ctx)
@@ -71,10 +72,11 @@ func (s *suite) failover(
 		return hit, err
 	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(statePoll).ShouldNot(BeEmpty(), "no hook call for %s", s.ns)
 
-	if fault != nil {
+	var afterDelete func(ctx context.Context)
+	if apply != nil {
 		var plugin corev1.Pod
 		Expect(s.c.Get(ctx, client.ObjectKey{Namespace: pluginNamespace, Name: hit}, &plugin)).To(Succeed())
-		fault(ctx, &plugin)
+		afterDelete = apply(ctx, &plugin)
 	}
 
 	var cluster apiv1.Cluster
@@ -83,6 +85,9 @@ func (s *suite) failover(
 	primary := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: s.ns, Name: oldPrimary}}
 	Expect(s.c.Delete(ctx, &primary, client.GracePeriodSeconds(1))).To(Succeed())
 	deleted := time.Now()
+	if afterDelete != nil {
+		afterDelete(ctx)
+	}
 
 	Eventually(func(ctx context.Context) (string, error) {
 		ready, err := framework.ReadyEndpoints(ctx, s.c, s.ns, clusterName+"-rw")
@@ -113,9 +118,9 @@ func (s *suite) failover(
 func failoverSpecs(s *suite) {
 	var baseline time.Duration
 
-	check := func(fault func(ctx context.Context, plugin *corev1.Pod)) func(ctx SpecContext) {
+	check := func(apply fault) func(ctx SpecContext) {
 		return func(ctx SpecContext) {
-			old, newer, took := s.failover(ctx, fault)
+			old, newer, took := s.failover(ctx, apply)
 			Expect(newer).NotTo(Equal(old))
 			Expect(took).To(BeNumerically("<=", baseline+failoverSlack))
 		}
@@ -128,31 +133,54 @@ func failoverSpecs(s *suite) {
 	}, SpecTimeout(6*time.Minute))
 
 	It("a failover with one plugin replica deleted takes at most 30 s more",
-		check(func(ctx context.Context, plugin *corev1.Pod) {
+		check(func(ctx context.Context, plugin *corev1.Pod) func(context.Context) {
 			Expect(s.c.Delete(ctx, plugin)).To(Succeed())
+
+			return nil
 		}), SpecTimeout(6*time.Minute))
 
+	// The first kill restarts the container at once; the second, of the restarted container, puts it in kubelet's
+	// crash back-off (10 s at least), so the primary's delete lands while the container is down and not ready.
 	It("a failover with one plugin replica hard-killed takes at most 30 s more",
-		check(func(ctx context.Context, plugin *corev1.Pod) {
-			before := restartCount(plugin, pluginContainer)
-			Expect(framework.KillContainer(ctx, plugin, pluginContainer)).To(Succeed())
-			Eventually(func(ctx context.Context) (int32, error) {
+		check(func(ctx context.Context, plugin *corev1.Pod) func(context.Context) {
+			key := client.ObjectKeyFromObject(plugin)
+			status := func(ctx context.Context) (corev1.ContainerStatus, error) {
 				var p corev1.Pod
-				if err := s.c.Get(ctx, client.ObjectKeyFromObject(plugin), &p); err != nil {
-					return 0, err
+				if err := s.c.Get(ctx, key, &p); err != nil {
+					return corev1.ContainerStatus{}, err
 				}
+				*plugin = p
 
-				return restartCount(&p, pluginContainer), nil
-			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(statePoll).Should(Equal(before + 1))
+				return containerStatus(&p, pluginContainer), nil
+			}
+
+			first := containerStatus(plugin, pluginContainer)
+			Expect(framework.KillContainer(ctx, plugin, pluginContainer)).To(Succeed())
+			Eventually(status).WithContext(ctx).WithTimeout(time.Minute).WithPolling(failoverPoll).Should(And(
+				HaveField("RestartCount", first.RestartCount+1),
+				HaveField("State.Running", Not(BeNil())),
+				HaveField("ContainerID", Not(Equal(first.ContainerID))),
+			), "the killed container runs again")
+
+			Expect(framework.KillContainer(ctx, plugin, pluginContainer)).To(Succeed())
+			down := And(HaveField("Ready", BeFalse()), HaveField("State.Running", BeNil()))
+			Eventually(status).WithContext(ctx).WithTimeout(time.Minute).WithPolling(failoverPoll).Should(down,
+				"the container killed again is down")
+
+			return func(ctx context.Context) {
+				st, err := status(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(st).To(down, "the killed container was ready when the primary was deleted")
+			}
 		}), SpecTimeout(6*time.Minute))
 }
 
-func restartCount(pod *corev1.Pod, container string) int32 {
+func containerStatus(pod *corev1.Pod, container string) corev1.ContainerStatus {
 	for _, st := range pod.Status.ContainerStatuses {
 		if st.Name == container {
-			return st.RestartCount
+			return st
 		}
 	}
 
-	return 0
+	return corev1.ContainerStatus{}
 }

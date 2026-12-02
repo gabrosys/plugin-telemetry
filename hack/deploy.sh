@@ -33,7 +33,7 @@ cat >"$dir/kustomization.yaml" <<YAML
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - $(realpath --relative-to="$dir" "$root/config")
+  - $(perl -MFile::Spec -e 'print File::Spec->abs2rel(@ARGV)' "$root/config" "$dir")
   - collector.yaml
 patches:
   - target:
@@ -62,6 +62,7 @@ YAML
 
 # Every apply uses --force-conflicts to take back fields a hand edit took over, such as the sidecar image ConfigMap.
 kctl apply --server-side --force-conflicts -k "$root/config/crd"
+# kubectl wait takes no -k, and crd --all would include other operators' CRDs, so the CRDs are named.
 kctl wait --for=condition=Established \
 	crd/metricquerysets.telemetry.gabrosys.github.io crd/telemetryexporters.telemetry.gabrosys.github.io --timeout=60s
 # The admission policies are in place before the plugin starts.

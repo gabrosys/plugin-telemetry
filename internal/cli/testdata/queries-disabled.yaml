@@ -1,0 +1,6 @@
+empty:
+  query: " "
+  metrics:
+    - value:
+        usage: GAUGE
+        description: Never read.

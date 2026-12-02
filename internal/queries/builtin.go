@@ -1,16 +1,18 @@
 package queries
 
 // Keys of the built-in queries. Each one is named "collector", so its metrics are cnpg_collector_<column>.
+// KeyLOPages is a query in CNPG too, so a source can replace it; the others are Go code in CNPG, so their
+// keys sit outside CNPG's key space and a source with a CNPG-style key adds a query beside them.
 const (
 	KeyLOPages       = "collector"
-	KeyPGWAL         = "collector_pg_wal"
-	KeyArchiveStatus = "collector_pg_wal_archive_status"
-	KeyStatWAL       = "collector_pg_stat_wal"
-	KeyStatWAL17     = "collector_pg_stat_wal_17"
-	KeySyncObserved  = "collector_sync_replicas"
+	KeyPGWAL         = "builtin/collector_pg_wal"
+	KeyArchiveStatus = "builtin/collector_pg_wal_archive_status"
+	KeyStatWAL       = "builtin/collector_pg_stat_wal"
+	KeyStatWAL17     = "builtin/collector_pg_stat_wal_17"
+	KeySyncObserved  = "builtin/collector_sync_replicas"
 )
 
-// PGWALHelp is CNPG's help for pg_wal (pg_collector.go:173-180 at v1.30.1), shared with the Cluster-derived rows.
+// PGWALHelp is CNPG's help for pg_wal (pg_collector.go:173-180 at v1.30.2), shared with the Cluster-derived rows.
 const PGWALHelp = "Total size in bytes of WAL segments in the '/var/lib/postgresql/data/pgdata/pg_wal' directory " +
 	" computed as (wal_segment_size * count)"
 
@@ -20,7 +22,7 @@ const StatsResetSQL = `CASE WHEN stats_reset IS NULL THEN '-infinity' ELSE ` +
 	`pg_catalog.rtrim(pg_catalog.rtrim(pg_catalog.to_char(stats_reset AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '0'), '.') || 'Z' END`
 
 // SyncObservedSQL is the number in synchronous_standby_names (column s): 0 when empty, -1 when it
-// does not match CNPG's regex (pg_collector.go:47, 604-618 at v1.30.1).
+// does not match CNPG's regex (pg_collector.go:47, 604-618 at v1.30.2).
 // [^\n] stands for Go's . (PostgreSQL's . matches a newline). substring(s, pattern) is the function form of substring(s FROM pattern), which cannot be schema-qualified.
 const SyncObservedSQL = `CASE WHEN s = '' THEN 0 WHEN s ~ '(?:ANY|FIRST) ([0-9]+) \([^\n]*\)' ` +
 	`THEN pg_catalog.substring(s, '(?:ANY|FIRST) ([0-9]+) \([^\n]*\)')::float8 ELSE -1 END`
@@ -64,9 +66,8 @@ func statWALQuery(sql, runOnServer string, columns ...Mapping) UserQuery {
 }
 
 // Builtin returns the queries behind CNPG's hard-coded metrics that PostgreSQL computes. The names and
-// descriptions are CNPG's (pg_collector.go:148-153, 160-166, 173-180, 217-272, 638-660 at v1.30.1); the
-// pg_wal count takes only names of exactly 24 hex digits, as main does at bc0889a (wal.go:147); v1.30.1
-// leaves the end unanchored.
+// descriptions are CNPG's (pg_collector.go:148-153, 160-166, 173-180, 217-272, 638-660 at v1.30.2); the
+// pg_wal count takes only names of exactly 24 hex digits, as v1.30.2 and main bc0889a do (wal.go:147).
 func Builtin() UserQueries {
 	return UserQueries{
 		KeyLOPages: UserQuery{

@@ -10,7 +10,7 @@ import (
 
 // clusterWide are relations that return the same rows from every database: the shared catalogs of
 // PostgreSQL 18.7 (relisshared), the statistics views the PostgreSQL 18 docs (monitoring-stats.html)
-// don't scope to the current database, and a few more.
+// don't scope to the current database, the two such views PostgreSQL 19 adds, and a few more.
 var clusterWide = map[string]struct{}{
 	"pg_auth_members":            {},
 	"pg_authid":                  {},
@@ -31,6 +31,8 @@ var clusterWide = map[string]struct{}{
 	"pg_stat_database_conflicts": {},
 	"pg_stat_gssapi":             {},
 	"pg_stat_io":                 {},
+	"pg_stat_lock":               {},
+	"pg_stat_recovery":           {},
 	"pg_stat_recovery_prefetch":  {},
 	"pg_stat_replication":        {},
 	"pg_stat_replication_slots":  {},
@@ -64,7 +66,7 @@ func isClusterWide(name string) bool {
 }
 
 // IsGlob reports whether a target_databases entry is a pattern; it is CloudNativePG's isPathPattern
-// (pkg/management/postgres/metrics/collector.go:78 at v1.30.1).
+// (pkg/management/postgres/metrics/collector.go:79 at v1.30.2).
 func IsGlob(target string) bool { return globChars.MatchString(target) }
 
 // CompareLabels orders labels by key, then value.

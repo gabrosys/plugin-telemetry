@@ -5,11 +5,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
@@ -27,9 +29,22 @@ func keys(r sources.Result) []string {
 	return out
 }
 
-var builtinKeys = []string{
-	"collector", "collector_pg_stat_wal", "collector_pg_stat_wal_17",
-	"collector_pg_wal", "collector_pg_wal_archive_status", "collector_sync_replicas",
+var builtinKeys = slices.Sorted(slices.Values([]string{
+	queries.KeyLOPages, queries.KeyStatWAL, queries.KeyStatWAL17,
+	queries.KeyPGWAL, queries.KeyArchiveStatus, queries.KeySyncObserved,
+}))
+
+// metrics returns the metric names a query defines.
+func metrics(key string, q queries.UserQuery) []string {
+	var out []string
+	for _, c := range queries.Define(key, q, queries.Options{}).Columns {
+		if c.Metric != "" {
+			out = append(out, c.Metric)
+		}
+	}
+	sort.Strings(out)
+
+	return out
 }
 
 // withBuiltin returns the keys of the entries plus the built-in keys, sorted.
@@ -86,6 +101,21 @@ var _ = Describe("Loader", func() {
 		Expect(r.Status[1].Source).To(Equal(f1))
 		Expect(r.Status[1].Duplicates).To(Equal([]string{"collector"}))
 		Expect(r.Status[2].Duplicates).To(Equal([]string{"a", "b"}))
+	})
+
+	It("keeps a WAL built-in when a source defines its CNPG key", func() {
+		write(f1, "collector_pg_wal:\n  query: SELECT 1 AS x\n  metrics:\n    - x:\n        usage: GAUGE\n")
+
+		r := sources.NewLoader(os.ReadFile, []string{f1}, nil).Load()
+
+		Expect(keys(r)).To(Equal(withBuiltin("collector_pg_wal")))
+		user := entry(r, "collector_pg_wal")
+		Expect(user.Source).To(Equal(f1))
+		Expect(metrics(user.Key, user.Query)).To(Equal([]string{"cnpg_collector_pg_wal_x"}))
+		builtin := entry(r, queries.KeyPGWAL)
+		Expect(builtin.Source).To(Equal("builtin"))
+		Expect(metrics(builtin.Key, builtin.Query)).To(Equal([]string{"cnpg_collector_pg_wal"}))
+		Expect(r.Status[1].Duplicates).To(BeEmpty())
 	})
 
 	It("skips a missing file", func() {

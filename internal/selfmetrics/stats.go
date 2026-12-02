@@ -25,7 +25,7 @@ const (
 )
 
 // CollectorUp is the collector attribute of the collection metrics: CloudNativePG's label for the
-// collection that sets cnpg_collector_up (pg_collector.go:430-436 at v1.30.1).
+// collection that sets cnpg_collector_up (pg_collector.go:430-436 at v1.30.2).
 const CollectorUp = "Collect.up"
 
 // errorTypeRejected is the error.type of data points the backend rejected.
@@ -53,7 +53,7 @@ type pointKey struct {
 	port                              int
 }
 
-// ExportRecord describes one export operation after its last retry.
+// ExportRecord describes one export request after its last retry.
 type ExportRecord struct {
 	Outcome                      Outcome // ok, error, skipped
 	Duration                     time.Duration
@@ -204,7 +204,7 @@ func (s *Stats) ConfigGeneration(generation uint64, hash string) {
 	s.generation, s.hash, s.configSet = generation, hash, true
 }
 
-// Export records one export operation. Skipped exports only count in the export total. The last
+// Export records one export request. Skipped exports only count in the export total. The last
 // success time moves only when the backend accepted at least one point.
 func (s *Stats) Export(ctx context.Context, r ExportRecord) {
 	s.mu.Lock()
@@ -259,6 +259,23 @@ func (s *Stats) Retain(keep map[QueryDatabase]bool) {
 	maps.DeleteFunc(s.capped, func(k queryDB, _ int64) bool { return gone(k.query, k.database) })
 	maps.DeleteFunc(s.dropped, func(k dropKey, _ int64) bool { return gone(k.query, k.database) })
 	maps.DeleteFunc(s.interval, func(query string, _ float64) bool { return !planned[query] })
+}
+
+// RetainSources drops the load and duplicate series of every source not in keep.
+func (s *Stats) RetainSources(keep map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.loads, func(k loadKey, _ int64) bool { return !keep[k.source] })
+	maps.DeleteFunc(s.dups, func(source string, _ int64) bool { return !keep[source] })
+}
+
+// RetainEndpoint drops the exported points of every exporter but the one given.
+func (s *Stats) RetainEndpoint(componentType, address string, port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.exported, func(k pointKey, _ int64) bool {
+		return k.componentType != componentType || k.address != address || k.port != port
+	})
 }
 
 type point struct {

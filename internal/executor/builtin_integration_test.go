@@ -22,7 +22,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
-// cnpgSyncNames is CNPG's synchronousStandbyNamesRegex (pg_collector.go:47 at v1.30.1).
+// cnpgSyncNames is CNPG's synchronousStandbyNamesRegex (pg_collector.go:47 at v1.30.2).
 var cnpgSyncNames = regexp.MustCompile(`(?:ANY|FIRST) ([0-9]+) \(.*\)`)
 
 const walSegment = 16777216
@@ -249,7 +249,7 @@ var _ = Describe("SQL built-ins", func() {
 	})
 
 	Describe("PostgreSQL 18 golden", func() {
-		// CNPG v1.30.1 probes.go:639-657, the PostgreSQL 18 branch of TryGetPgStatWAL.
+		// CNPG v1.30.2 probes.go:639-657, the PostgreSQL 18 branch of TryGetPgStatWAL.
 		const cnpgPG18 = `SELECT wal_records, wal_fpi, wal_bytes, wal_buffers_full, COALESCE(stats_reset, '-infinity')
 			FROM pg_catalog.pg_stat_wal`
 
@@ -280,7 +280,7 @@ var _ = Describe("SQL built-ins", func() {
 				}
 				values, err := pg.Values(conn.TypeMap(), fields, rows.RawValues())
 				Expect(err).NotTo(HaveOccurred())
-				got, dropped := job.Def.RowSamples(columns, values, serverVersion, 0)
+				got, dropped := job.Def.RowSamples(columns, values, 0)
 				Expect(dropped).To(BeEmpty())
 				samples = append(samples, got...)
 			}
@@ -316,11 +316,6 @@ var _ = Describe("SQL built-ins", func() {
 			want18 := fixture.Golden(GinkgoTB(), "testdata", "builtin-pg18.golden.json", encoded)
 			Expect(strings.TrimSpace(string(encoded))).To(Equal(strings.TrimSpace(string(want18))))
 		}, SpecTimeout(time.Minute))
-
-		It("does not run the PostgreSQL 14 to 17 query on 18", func() {
-			def := builtinJob(queries.KeyStatWAL17).Def
-			Expect(def.RunOnServer.Check(serverVersion)).To(BeFalse())
-		})
 	})
 })
 

@@ -32,7 +32,7 @@ var _ = Describe("Define", func() {
 			golden := "defaults-" + ref + ".golden.json"
 			Expect(string(got)).To(Equal(string(fixture.Golden(GinkgoTB(), "testdata", golden, got))))
 		},
-		Entry("v1.30.1", "v1.30.1"),
+		Entry("v1.30.2", "v1.30.2"),
 		Entry("main", "main"),
 	)
 
@@ -129,73 +129,6 @@ stats:
 		Expect(def.Labels).To(BeEmpty())
 	})
 
-	It("takes metric_mapping over metrics_mapping when both are set, with a warning", func() {
-		def := defineOne("stats", `
-stats:
-  query: SELECT 1
-  metrics:
-    - s:
-        usage: MAPPEDMETRIC
-        metric_mapping: {up: 1}
-        metrics_mapping: {up: 5, down: 0}
-`, opts)
-		Expect(def.Columns["s"].Mapping).To(Equal(map[string]float64{"up": 1}))
-		Expect(def.Warnings).To(ConsistOf(ContainSubstring("metrics_mapping")))
-		Expect(def.Disabled).To(BeEmpty())
-	})
-
-	It("uses an empty metric_mapping over metrics_mapping, with a warning", func() {
-		def := defineOne("stats", `
-stats:
-  query: SELECT 1
-  metrics:
-    - s: {usage: MAPPEDMETRIC, metric_mapping: {}, metrics_mapping: {up: 1}}
-`, opts)
-		Expect(def.Columns["s"].Mapping).To(BeEmpty())
-		Expect(def.Warnings).To(ConsistOf(ContainSubstring("metrics_mapping")))
-	})
-
-	It("accepts metrics_mapping alone", func() {
-		def := defineOne("stats", `
-stats:
-  query: SELECT 1
-  metrics:
-    - s: {usage: MAPPEDMETRIC, metrics_mapping: {up: 1, down: 0}}
-`, opts)
-		Expect(def.Columns["s"].Mapping).To(Equal(map[string]float64{"up": 1, "down": 0}))
-		Expect(def.Warnings).To(BeEmpty())
-	})
-
-	DescribeTable("ignores a metrics_mapping that is not a map of numbers, with a warning, and still loads the file",
-		func(value string) {
-			defs := defineAll(`
-bad:
-  query: SELECT 1
-  metrics:
-    - s: {usage: MAPPEDMETRIC, metrics_mapping: ` + value + `}
-good:
-  query: SELECT 1
-  metrics:
-    - g: {usage: GAUGE}
-`)
-			Expect(defs).To(HaveKey("good"))
-			Expect(defs["good"].Warnings).To(BeEmpty())
-			Expect(defs["bad"].Disabled).To(BeEmpty())
-			Expect(defs["bad"].Columns["s"].Mapping).To(BeEmpty())
-			Expect(defs["bad"].Warnings).To(ConsistOf(ContainSubstring(`"s"`)))
-		},
-		Entry("a non-numeric value", "{up: x}"),
-		Entry("a scalar", "up"),
-		Entry("a list", "[1, 2]"),
-		Entry("a boolean value", "{up: true}"),
-	)
-
-	It("reads integer and float values of metrics_mapping", func() {
-		def := defineOne("stats", "stats:\n  query: SELECT 1\n  metrics:\n    - s: {usage: MAPPEDMETRIC, metrics_mapping: {a: 1, b: 2.5}}\n", opts)
-		Expect(def.Columns["s"].Mapping).To(Equal(map[string]float64{"a": 1, "b": 2.5}))
-		Expect(def.Warnings).To(BeEmpty())
-	})
-
 	It("leaves a column with an unknown usage out of Columns, with a warning", func() {
 		def := defineOne("stats", `
 stats:
@@ -232,8 +165,8 @@ stats:
     - w: {usage: GAUGE, pg_version: ">=15 <17"}
 `, opts)
 		Expect(def.Disabled).To(BeEmpty())
-		Expect(def.Columns["v"].Versions).To(BeNil())
-		Expect(def.Columns["w"].Versions).ToNot(BeNil())
+		Expect(def.Columns).To(HaveKey("v"))
+		Expect(def.Columns).To(HaveKey("w"))
 		Expect(def.Warnings).To(ConsistOf(ContainSubstring("pg_version")))
 	})
 
@@ -426,9 +359,9 @@ q:
 			Entry("SQL", "SELECT 1 AS state", "SELECT 3 AS state"),
 			Entry("predicate", "SELECT true", "SELECT false"),
 			Entry("mapping", "up: 1", "up: 2"),
+			Entry("the mapping key spelling", "metric_mapping:", "metrics_mapping:"),
 			Entry("query name", "  primary: false\n", "  primary: false\n  name: other\n"),
 			Entry("description", `description: "d"`, `description: "e"`),
-			Entry("pg_version", `">=15"`, `">=16"`),
 			Entry("primary", "primary: false", "primary: true"),
 			Entry("usage", "usage: GAUGE", "usage: COUNTER"),
 			Entry("column name", "    - v:\n        usage: GAUGE\n", "    - v:\n        name: w\n        usage: GAUGE\n"),
@@ -442,7 +375,7 @@ q:
 			Entry("a comment", "q:\n", "q:  # a comment\n"),
 			Entry("an unknown key", "q:\n", "q:\n  future: 1\n"),
 			Entry("mapping key order", "{up: 1, down: 0}", "{down: 0, up: 1}"),
-			Entry("the mapping key spelling", "metric_mapping:", "metrics_mapping:"),
+			Entry("pg_version", `">=15"`, `">=16"`),
 			Entry("cache_seconds", "  primary: false\n", "  primary: false\n  cache_seconds: 60\n"),
 			Entry("target_databases", "  primary: false\n", "  primary: false\n  target_databases: [a, b]\n"),
 			Entry("runonserver", "  primary: false\n", "  primary: false\n  runonserver: '>=17.0.0'\n"),

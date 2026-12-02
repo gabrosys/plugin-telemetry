@@ -11,7 +11,7 @@ For each Cluster that enables the plugin, the plugin writes four objects in the 
 | RoleBinding | `<cluster>.telemetry` |
 | Secret, type `kubernetes.io/service-account-token` | `<cluster>.telemetry-token` |
 
-Each carries the labels `app.kubernetes.io/managed-by: plugin-telemetry` and `telemetry.gabrosys.github.io/cluster: <cluster>`, and an owner reference to the Cluster (`internal/identity/identity.go` `Desired`, `internal/metadata/metadata.go` `ServiceAccountName`, `TokenSecretName`). Deleting the Cluster deletes them. The plugin also deletes them when the Cluster no longer enables it.
+Each carries the labels `app.kubernetes.io/managed-by: plugin-telemetry` and `telemetry.gabrosys.github.io/cluster: <cluster>`, and an owner reference to the Cluster (`internal/identity/identity.go` `Desired`, `internal/metadata/metadata.go` `ServiceAccountName`, `TokenSecretName`). Deleting the Cluster deletes them. The plugin also deletes them when the Cluster no longer enables it or sets an invalid `auth`, except a token Secret that is in the way (`internal/identity/ensure.go` `Ensurer.Remove`).
 
 The Role grants `get`, `list` and `watch` on named objects only: the Cluster, the TelemetryExporter, the MetricQuerySets, and the ConfigMaps and Secrets the exporter and the Cluster refer to (`internal/identity/identity.go` `rules`, `internal/clusterconfig/refs.go` `References`). A kind with no names gets no rule, so the Role never grants a whole kind.
 
@@ -19,9 +19,9 @@ How the plugin writes them:
 
 - One controller writes them, in `internal/operator/controller.go`. The lifecycle hook and the status call write nothing to the API server.
 - For the four identity kinds (ServiceAccount, Role, RoleBinding, Secret), the controller reads through a cache limited to objects that carry the `managed-by` label (`internal/operator/manager.go` `managerOptions`). Other Secrets are not cached, so a Secret without the label is invisible to it.
-- An object that the cache lacks is created with a plain create. If the API server says it already exists, the object is not the plugin's and is left alone (`internal/identity/ensure.go` `Ensurer.Ensure`).
+- An object that the cache lacks is created with a plain create. If the API server says it already exists, the object is left alone and the pass is retried after 5 s: either it isn't the plugin's, or another plugin replica has just created it and the retry finds it in the cache (`internal/identity/ensure.go` `Ensurer.Ensure`).
 - An object that the cache holds and that differs from the wanted state is updated with a server-side apply pinned to the cached uid and resourceVersion. If the stored copy changed since the cache read, the apply fails with a conflict and nothing is overwritten (`Ensurer.Ensure`, `steps`).
-- A token Secret of any type other than `kubernetes.io/service-account-token` (an empty type too) is never written or deleted (`Ensurer.Ensure`, `Ensurer.Remove`, `wrongType`). A cached token Secret that names another account, or a cached RoleBinding that refers to another role, is never written either (`inTheWay`).
+- A token Secret of any type other than `kubernetes.io/service-account-token` (an empty type too), or one that names another account, is never written or deleted (`Ensurer.Ensure`, `Ensurer.Remove`, `wrongType`, `inTheWay`). A cached RoleBinding that refers to another role is never written, and removal deletes it like the other cached objects.
 
 An object that is "in the way" (already there but not in the cache, a wrong-typed token, a token for another account, a RoleBinding that refers to another role, or a changed stored copy) is not written. The controller logs `identity controller` with `outcome` set to `in the way` once, retries every 5 s, and logs `identity controller` with `outcome` `in the way cleared` once when a pass succeeds (`internal/operator/controller.go` `IdentityController.Reconcile`, `requeueInTheWay`). The Cluster status shows `identity: pending` with one line in `problems` for each reason, except a changed stored copy, which leaves `identity: ready` with no line and clears on the next pass (`internal/operator/status.go` `ClusterStatus`, `internal/identity/ensure.go` `Ensurer.Pending`). The lines are:
 
@@ -39,7 +39,7 @@ Other facts:
 
 ## The plugin's rights
 
-The plugin runs as ServiceAccount `plugin-telemetry` in `cnpg-system`, the CloudNativePG operator's namespace. CloudNativePG finds plugins only in its own namespace (CloudNativePG v1.30.1 `internal/controller/plugin_predicates.go` `isPluginService`). It is bound to one ClusterRole (`config/rbac.yaml`):
+The plugin runs as ServiceAccount `plugin-telemetry` in `cnpg-system`, the CloudNativePG operator's namespace. CloudNativePG finds plugins only in its own namespace (CloudNativePG v1.30.2 `internal/controller/plugin_predicates.go` `isPluginService`). It is bound to one ClusterRole (`config/rbac.yaml`):
 
 | API group | Resources | Verbs |
 |---|---|---|
@@ -86,7 +86,7 @@ Two of them match a request only when the user is a ServiceAccount whose name is
 
 `plugin-telemetry-reserved-names` matches every user, and only the CREATE of a Pooler. It denies a name that ends in `.telemetry`, so a Pooler cannot be created with an identity name. Message: `Pooler names ending in .telemetry are reserved for the telemetry plugin's identity objects`.
 
-A Cluster name is a DNS-1035 label (CloudNativePG v1.30.1 `internal/webhook/v1/cluster_webhook.go` `validateName`) and `spec.serviceAccountName` matches `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` (v1.30.1 `api/v1/cluster_types.go`, `ClusterSpec.ServiceAccountName`). Neither can hold a dot, so a Cluster cannot be named, or run as an account named, like an identity object.
+A Cluster name is a DNS-1035 label (CloudNativePG v1.30.2 `internal/webhook/v1/cluster_webhook.go` `validateName`) and `spec.serviceAccountName` matches `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` (v1.30.2 `api/v1/cluster_types.go`, `ClusterSpec.ServiceAccountName`). Neither can hold a dot, so a Cluster cannot be named, or run as an account named, like an identity object.
 
 ## The plugin's certificates
 
@@ -118,6 +118,8 @@ Never shown: header values, the password and key material. `print-config` prints
 - The policies bind the plugin and `*.telemetry` accounts only. Any other user who may create ServiceAccounts or Roles can create a ServiceAccount named `<something>.telemetry`, and can give it other rights. The `*.telemetry` policies then limit that account on Secrets, ServiceAccounts, Roles and RoleBindings only. Such an account also stays in the way of a Cluster of that name.
 - A token Secret of type `kubernetes.io/service-account-token` does not expire, and it stays after the plugin that wrote it is gone. Tokens written before a fix, or by a compromised plugin, persist until someone deletes them.
 - A `*.telemetry` account inherits every right that is bound to the groups `system:serviceaccounts` or `system:serviceaccounts:<namespace>`. The roles policy limits the Roles the plugin writes, not these group bindings. A compromised plugin can create such an account in a namespace where the group holds rights and read its token.
+- A compromised plugin can bind a Role named `<x>.telemetry` that someone else wrote to the ServiceAccount of the same name, when the plugin itself holds every rule of that Role. The roles policy checks the binding's names, and it can't read the rules of the Role the binding refers to. RBAC still refuses a binding to a Role with a rule the plugin lacks, such as CloudNativePG's own instance Roles.
+- A compromised plugin can delete any `*.telemetry` ServiceAccount, Role or RoleBinding, which stops the sidecars of the Clusters they belong to: a denial of service that grants no right. No CloudNativePG object has such a name.
 - A compromised plugin can write a token Secret for any existing `*.telemetry` account, including one that someone else bound to broader rights, and read the token. The identities policy checks the name of the account, not who owns it.
 - CloudNativePG applies the plugin's Pod patch to every Pod of an opted-in Cluster (`internal/operator/lifecycle.go` `Lifecycle.LifecycleHook`). A compromised plugin controls that patch, so it can run its own code in the PostgreSQL Pods. The policies limit its API writes, not what it puts into the patch.
 - The operator's `--server-cert`, `--server-key` and `--client-cert` must name real files. cnpg-i-machinery v0.4.2 serves gRPC without TLS when all three are empty (`pkg/pluginhelper/http/server.go` `Server.isTLSEnabled`), and the operator checks only that the flags are present, not that they have a value (`internal/cli/operator.go`). Only someone who can edit the plugin Deployment's arguments can empty them.

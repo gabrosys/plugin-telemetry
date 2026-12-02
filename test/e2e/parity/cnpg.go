@@ -22,12 +22,12 @@ var ErrNoUpdateTime = errors.New("the CNPG text has no cnpg_last_update_timestam
 const (
 	updateMetric  = "cnpg_last_update_timestamp"
 	builtinPrefix = "cnpg_collector_"
-	// loPages is CNPG's one cnpg_collector_* metric from a query (pg_collector.go:639-660 at v1.30.1).
+	// loPages is CNPG's one cnpg_collector_* metric from a query (pg_collector.go:639-660 at v1.30.2).
 	loPages = "cnpg_collector_lo_pages"
 )
 
 // ParseCNPG reads CNPG's Prometheus text scraped at at. At is at for the built-ins, cnpg_collector_* but
-// lo_pages, which CNPG recomputes on every scrape (pg_collector.go:320-343 at v1.30.1); for the others it is
+// lo_pages, which CNPG recomputes on every scrape (pg_collector.go:320-343 at v1.30.2); for the others it is
 // the text's cnpg_last_update_timestamp, when CNPG last ran its queries. The series are sorted by Name.
 func ParseCNPG(text []byte, at time.Time) ([]Series, error) {
 	parser := expfmt.NewTextParser(model.UTF8Validation)

@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	operationDuration = "otel.sdk.exporter.operation.duration"
+	// OperationDuration is the export duration histogram, recorded through the SDK.
+	OperationDuration = "otel.sdk.exporter.operation.duration"
 	// HookCalls is the plugin's hook call counter.
 	HookCalls = "cnpg_otel_plugin_hook_calls_total"
 	// HookDuration is the plugin's hook duration histogram.
@@ -39,7 +40,7 @@ func NewMeterProvider(reader sdkmetric.Reader) *sdkmetric.MeterProvider {
 func Views() []sdkmetric.View {
 	single := sdkmetric.Stream{Aggregation: sdkmetric.AggregationExplicitBucketHistogram{Boundaries: []float64{}}}
 	return []sdkmetric.View{
-		sdkmetric.NewView(sdkmetric.Instrument{Name: operationDuration}, single),
+		sdkmetric.NewView(sdkmetric.Instrument{Name: OperationDuration}, single),
 		sdkmetric.NewView(sdkmetric.Instrument{Name: HookDuration}, single),
 	}
 }
@@ -59,10 +60,15 @@ type observed struct {
 	gauge   metric.Float64Observable
 }
 
-// Register creates one observable instrument per catalogue entry that reads s,
+// Register creates one observable instrument per engine catalogue entry that reads s,
 // and the synchronous operation duration histogram that Export records into.
 func Register(m metric.Meter, s *Stats) error {
 	return register(m, s, ByComponent(ComponentEngine))
+}
+
+// RegisterExport is Register over the export metrics only.
+func RegisterExport(m metric.Meter, s *Stats) error {
+	return register(m, s, ByComponent(ComponentExport))
 }
 
 // register is Register over the given metrics. It fails for a counter or gauge that s
@@ -93,7 +99,7 @@ func register(m metric.Meter, s *Stats, ms []Metric) error {
 			obs = append(obs, observed{name: def.Name, gauge: g})
 			instruments = append(instruments, g)
 		case InstrumentHistogram:
-			if def.Name != operationDuration {
+			if def.Name != OperationDuration {
 				return fmt.Errorf("histogram %s: no recorder", def.Name)
 			}
 			h, err := m.Float64Histogram(def.Name,

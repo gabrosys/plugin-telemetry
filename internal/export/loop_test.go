@@ -20,6 +20,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/grpc/codes"
 	testingclock "k8s.io/utils/clock/testing"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -450,6 +451,54 @@ var _ = Describe("Loop", func() {
 		Expect(h.exports("ok")).To(Equal(float64(2 + len(partial))))
 		Expect(h.value(exported, componentAttrs(srv, attribute.String("error.type", "rejected"))...)).To(Equal(float64(len(partial))))
 		Expect(h.value(exported, componentAttrs(srv)...)).To(Equal(float64(3 + pointsOf(partial) - len(partial))))
+	})
+
+	It("exports no otel.sdk.exporter.* series of the previous endpoint", func() {
+		old, cur := newHTTPServer(nil), newHTTPServer(nil)
+		h := newLoopHarness(1)
+		h.use(httpExporter(old), 10*time.Second, 1000)
+		h.start()
+		h.stepUntilRequest(old, 10)
+		h.stop()
+
+		h.use(httpExporter(cur), 10*time.Second, 1000)
+		h.start()
+		h.stepUntilRequest(cur, 10)
+		h.step(10 * time.Second) // the first request to cur predates its own export records
+
+		reqs := cur.Requests()
+		ports := map[string][]int64{}
+		for _, rm := range reqs[len(reqs)-1].Metrics.GetResourceMetrics() {
+			for _, sm := range rm.GetScopeMetrics() {
+				for _, m := range sm.GetMetrics() {
+					if !strings.HasPrefix(m.GetName(), "otel.sdk.exporter.") {
+						continue
+					}
+					var attrs [][]*commonpb.KeyValue
+					for _, dp := range m.GetSum().GetDataPoints() {
+						attrs = append(attrs, dp.GetAttributes())
+					}
+					for _, dp := range m.GetHistogram().GetDataPoints() {
+						attrs = append(attrs, dp.GetAttributes())
+					}
+					for _, kvs := range attrs {
+						port := int64(-1) // a point without server.port
+						for _, kv := range kvs {
+							if kv.GetKey() == "server.port" {
+								port = kv.GetValue().GetIntValue()
+							}
+						}
+						ports[m.GetName()] = append(ports[m.GetName()], port)
+					}
+				}
+			}
+		}
+		u, err := url.Parse(cur.URL)
+		Expect(err).NotTo(HaveOccurred())
+		port, err := strconv.ParseInt(u.Port(), 10, 64)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ports).To(HaveKeyWithValue("otel.sdk.exporter.metric_data_point.exported", HaveEach(port)))
+		Expect(ports).To(HaveKeyWithValue("otel.sdk.exporter.operation.duration", HaveEach(port)))
 	})
 
 	It("records a failed collection as a failed export with no points", func() {

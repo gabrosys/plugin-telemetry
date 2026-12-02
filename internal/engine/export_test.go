@@ -13,12 +13,14 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
+	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/scheduler"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/snapshot"
+	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 // RunWith is Run with gather in place of the facts round's PostgreSQL queries; nil means those queries.
@@ -110,6 +112,18 @@ func RecordResult(ctx context.Context, res executor.Result) (kept bool, runs int
 	}
 	runs, err = queryRuns(ctx, e, job, res.Outcome)
 	return kept, runs, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// RecordFromSource plans res's job as a query that source of cfg defines and records res.
+func RecordFromSource(ctx context.Context, cfg Config, source string, res executor.Result) error {
+	e, err := newEngine(ctx, Options{Config: cfg}, nil)
+	if err != nil {
+		return err
+	}
+	e.plan.current = &configuration{result: sources.Result{Entries: []sources.Entry{{Key: res.Job.Query, Source: source}}}}
+	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}})
+	e.record(ctx, res)
+	return e.mp.Shutdown(ctx)
 }
 
 // RecordAll records results in order for their planned jobs on one engine.
@@ -332,4 +346,11 @@ func EarlyFactsAfterRefusal(ctx context.Context) (pending int, timerArmed bool, 
 	e.record(ctx, refused(second))
 	e.onEarlyFacts(ctx)
 	return len(e.early), e.factsTimer != nil, e.mp.Shutdown(ctx)
+}
+
+// SetNewExporter replaces the exporter constructor and returns the function that restores it.
+func SetNewExporter(f func(context.Context, settings.Exporter, sources.ReadFile) (*export.Exporter, error)) (restore func()) {
+	prev := newExporter
+	newExporter = f
+	return func() { newExporter = prev }
 }

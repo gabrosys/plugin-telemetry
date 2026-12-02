@@ -31,7 +31,7 @@ type TelemetryExporterList struct {
 // TelemetryExporterSpec holds the OTLP connection, the resource attributes and the metrics settings.
 //
 // +kubebuilder:validation:XValidation:rule="(has(self.envFrom) && (has(self.envFrom.configMap) || has(self.envFrom.secret))) || (has(self.exporter) && has(self.exporter.endpoint))",message="set exporter.endpoint or envFrom"
-// +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics) && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds() : 30000)",message="exporter.timeout times 2 must not exceed metrics.interval, which is 30s when not set"
+// +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || (has(self.metrics) && has(self.metrics.interval) && !self.metrics.interval.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics) && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds() : 30000)",message="exporter.timeout times 2 must not exceed metrics.interval, which is 30s when not set"
 type TelemetryExporterSpec struct {
 	// Exporter is the OTLP connection.
 	//
@@ -116,7 +116,8 @@ type OTLPExporter struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="timeout must be at least 1s"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="timeout must be a Go duration, such as 10s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="timeout must be at least 1s"
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 
@@ -140,7 +141,8 @@ type MetricsSpec struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="interval must be at least 1s"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="interval must be a Go duration, such as 30s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="interval must be at least 1s"
 	// +optional
 	Interval *metav1.Duration `json:"interval,omitempty"`
 
@@ -176,7 +178,8 @@ type MetricsSpec struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="planInterval must be at least 1s"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="planInterval must be a Go duration, such as 30s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="planInterval must be at least 1s"
 	// +optional
 	PlanInterval *metav1.Duration `json:"planInterval,omitempty"`
 
@@ -185,7 +188,8 @@ type MetricsSpec struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="defaultInterval must be at least 1s"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="defaultInterval must be a Go duration, such as 30s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="defaultInterval must be at least 1s"
 	// +optional
 	DefaultInterval *metav1.Duration `json:"defaultInterval,omitempty"`
 
@@ -299,13 +303,16 @@ type QueryGroup struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="interval must be at least 1s"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="interval must be a Go duration, such as 30s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1s')",message="interval must be at least 1s"
 	// +optional
 	Interval *metav1.Duration `json:"interval,omitempty"`
 
 	// Queries lists query keys or Go path.Match patterns, such as pg_stat_*. A key is the name under
 	// which the query is defined, not its name field. A query that several groups match uses the first
 	// of them in the list.
+	// The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,
+	// so `builtin/*` selects them.
 	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
@@ -369,8 +376,9 @@ type Limits struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('100ms')",message="queryTimeout must be at least 100ms"
-	// +kubebuilder:validation:XValidation:rule="duration(self) <= duration('1073741823ms')",message="queryTimeout must be at most 1073741823ms"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="queryTimeout must be a Go duration, such as 10s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('100ms')",message="queryTimeout must be at least 100ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) <= duration('1073741823ms')",message="queryTimeout must be at most 1073741823ms"
 	// +optional
 	QueryTimeout *metav1.Duration `json:"queryTimeout,omitempty"`
 
@@ -379,8 +387,9 @@ type Limits struct {
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="lockTimeout must be more than 0s"
-	// +kubebuilder:validation:XValidation:rule="duration(self) <= duration('2147483647ms')",message="lockTimeout must be at most 2147483647ms"
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="lockTimeout must be a Go duration, such as 1s, 1m30s or 500ms"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) > duration('0s')",message="lockTimeout must be more than 0s"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) <= duration('2147483647ms')",message="lockTimeout must be at most 2147483647ms"
 	// +optional
 	LockTimeout *metav1.Duration `json:"lockTimeout,omitempty"`
 }
@@ -388,6 +397,8 @@ type Limits struct {
 // Exclude removes queries, metrics and databases from collection.
 type Exclude struct {
 	// Queries lists query keys never planned, so their SQL never runs. A key may be a Go path.Match pattern.
+	// The keys of the WAL and synchronous replica built-ins start with `builtin/`, and `*` does not match `/`,
+	// so `builtin/*` selects them.
 	//
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=set

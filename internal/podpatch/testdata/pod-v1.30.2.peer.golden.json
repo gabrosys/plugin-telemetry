@@ -50,7 +50,7 @@
     "initContainers": [
       {
         "name": "bootstrap-controller",
-        "image": "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1",
+        "image": "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2",
         "command": [
           "/manager",
           "bootstrap",
@@ -148,6 +148,12 @@
         "restartPolicy": "Always",
         "volumeMounts": [
           {
+            "name": "scratch-data",
+            "readOnly": true,
+            "mountPath": "/controller/run",
+            "subPath": "run"
+          },
+          {
             "name": "telemetry-token",
             "readOnly": true,
             "mountPath": "/var/run/secrets/telemetry.gabrosys.github.io/serviceaccount"
@@ -165,6 +171,7 @@
               "ALL"
             ]
           },
+          "runAsUser": 65534,
           "runAsNonRoot": true,
           "readOnlyRootFilesystem": true,
           "allowPrivilegeEscalation": false,
@@ -177,7 +184,7 @@
     "containers": [
       {
         "name": "postgres",
-        "image": "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453",
+        "image": "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f",
         "command": [
           "/controller/manager",
           "instance",

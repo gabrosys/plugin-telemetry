@@ -40,9 +40,9 @@ const (
 	secondPod    = mainName + "-2"
 	replicaPod   = replicaName + "-1"
 
-	// postgresContainer is CNPG's PostgreSQL container (pkg/specs/pods.go:78 at v1.30.1).
+	// postgresContainer is CNPG's PostgreSQL container (pkg/specs/pods.go:78 at v1.30.2).
 	postgresContainer = "postgres"
-	// fencedAnnotation is CNPG's fencing annotation (pkg/utils/labels_annotations.go:238 at v1.30.1).
+	// fencedAnnotation is CNPG's fencing annotation (pkg/utils/labels_annotations.go:238 at v1.30.2).
 	fencedAnnotation = "cnpg.io/fencedInstances"
 
 	builtinPrefix  = "cnpg_collector_"
@@ -55,15 +55,21 @@ const (
 
 	fencedFrozen = "fenced-frozen"
 	// primaryOnlyOnStandby: CNPG sets sync_replicas{observed} and the backup timestamps only on a primary
-	// (v1.30.1 pkg/management/postgres/webserver/metricserver/pg_collector.go:445-457) and
-	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1014-1020).
+	// (v1.30.2 pkg/management/postgres/webserver/metricserver/pg_collector.go:445-457) and
+	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1034-1040).
 	primaryOnlyOnStandby = "primary-only-on-standby"
+	// notInCNPG130: CNPG exports replicas_diverged from main 841c7be08 (pg_collector.go:215-222) and not in 1.30.
+	notInCNPG130     = "not-in-cnpg-1.30"
+	replicasDiverged = "replicas_diverged"
 )
 
 // backupTimestamps stay 0 in e2e: no state takes a backup.
 var backupTimestamps = []string{
 	"first_recoverability_point", "last_available_backup_timestamp", "last_failed_backup_timestamp",
 }
+
+// stayZero are the tallied built-ins that stay 0 in e2e: no state takes a backup or diverges a replica.
+var stayZero = append(slices.Clone(backupTimestamps), replicasDiverged)
 
 // selfMeasuring is parity.SelfMeasuring without the cnpg_collector_ prefix.
 var selfMeasuring = func() []string {
@@ -76,8 +82,8 @@ var selfMeasuring = func() []string {
 }()
 
 // tallied is CNPG's list of built-in series on PostgreSQL 18 (pg_collector.go:112-272, 320-393 and wal.go:36-61,
-// 151-222 at v1.30.1), by metric without the cnpg_collector_ prefix and, for the three metrics with a value label,
-// by that label.
+// 151-222 at v1.30.2, plus replicas_diverged from main), by metric without the cnpg_collector_ prefix and, for the
+// three metrics with a value label, by that label.
 var tallied = slices.Concat([]string{
 	"up", "postgres_version",
 	"pg_wal{count}", "pg_wal{size}", "pg_wal{min}", "pg_wal{max}", "pg_wal{keep}", "pg_wal{slots_max}",
@@ -86,10 +92,10 @@ var tallied = slices.Concat([]string{
 	"wal_records", "wal_fpi", "wal_bytes", "wal_buffers_full",
 	"sync_replicas{min}", "sync_replicas{max}", "sync_replicas{expected}", "sync_replicas{observed}",
 	"replica_mode", "fencing_on", "manual_switchover_required", "nodes_used", "lo_pages",
-}, backupTimestamps, selfMeasuring)
+}, stayZero, selfMeasuring)
 
 // frozenMetrics are the PostgreSQL-derived metrics CNPG keeps at their last value on a fenced instance
-// (pg_collector.go:402-409 at v1.30.1); sync_replicas{observed} is checked by series (observedSeries).
+// (pg_collector.go:402-409 at v1.30.2); sync_replicas{observed} is checked by series (observedSeries).
 var frozenMetrics = []string{
 	"up", "pg_wal", "pg_wal_archive_status", "wal_records", "wal_fpi", "wal_bytes", "wal_buffers_full",
 	"postgres_version", "lo_pages",
@@ -99,7 +105,7 @@ const observedSeries = builtinPrefix + `sync_replicas{value="observed"}`
 
 // setupSQL fills cm-main so that wal_fpi, wal_buffers_full, lo_pages and pg_wal_archive_status{done} are non-zero.
 // The last CHECKPOINT leaves few dirty buffers for the spread checkpoint cm-replica's pg_basebackup waits for
-// (pkg/management/postgres/join.go:56-61 at v1.30.1).
+// (pkg/management/postgres/join.go:56-61 at v1.30.2).
 var setupSQL = []string{
 	"CREATE TABLE cm (i int)",
 	"INSERT INTO cm SELECT generate_series(1, 200000)",
@@ -296,6 +302,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		if cl.Status.CurrentPrimary != pod {
 			skip[builtinPrefix+"manual_switchover_required"] = primaryOnlyOnStandby
 		}
+		if strings.HasPrefix(env.CNPGVersion, "v1.30.") {
+			skip[builtinPrefix+replicasDiverged] = notInCNPG130
+		}
 		if fenced {
 			named = nil
 			skip[observedSeries] = fencedFrozen
@@ -304,9 +313,8 @@ var _ = Describe("collector-metrics", Ordered, func() {
 			}
 		}
 		o := parity.Options{
-			Gate:          func(metric string) bool { return strings.HasPrefix(metric, builtinPrefix) },
-			Skip:          skip,
-			LooseWALCount: env.CNPGVersion == "v1.30.1",
+			Gate: func(metric string) bool { return strings.HasPrefix(metric, builtinPrefix) },
+			Skip: skip,
 		}
 
 		title := fmt.Sprintf("Collector metrics: CNPG %s, %s, %s", env.CNPGVersion, state, pod)
@@ -488,6 +496,8 @@ var _ = Describe("collector-metrics", Ordered, func() {
 	}, SpecTimeout(6*time.Minute))
 
 	It("failing archive: pg_wal_archive_status{ready} counts the segments waiting for the archive", func(ctx SpecContext) {
+		// The failing archive uses the in-tree barmanObjectStore,
+		// which CNPG removes in 1.32.0.
 		patchCluster(ctx, mainName, map[string]any{"spec": map[string]any{"backup": map[string]any{
 			"barmanObjectStore": map[string]any{
 				"destinationPath": "s3://cm-unreachable/",
@@ -507,9 +517,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		judge(ctx, "failing-archive", mainName, secondPod, false)
 	}, SpecTimeout(3*time.Minute))
 
-	It("tally: every built-in was non-zero on our side in some check, but the three backup timestamps", func() {
-		backups := slices.Sorted(slices.Values(backupTimestamps))
-		Expect(zero(counts.ours)).To(Equal(backups), "never non-zero on our side")
+	It("tally: every built-in was non-zero on our side in some check, but the backup timestamps and replicas_diverged", func() {
+		zeros := slices.Sorted(slices.Values(stayZero))
+		Expect(zero(counts.ours)).To(Equal(zeros), "never non-zero on our side")
 
 		var cnpg []string
 		for _, key := range zero(counts.cnpg) {
@@ -517,7 +527,7 @@ var _ = Describe("collector-metrics", Ordered, func() {
 				cnpg = append(cnpg, key)
 			}
 		}
-		Expect(cnpg).To(Equal(backups), "never non-zero on CNPG's side, the self-measuring metrics aside")
+		Expect(cnpg).To(Equal(zeros), "never non-zero on CNPG's side, the self-measuring metrics aside")
 		AddReportEntry("tally", fmt.Sprintf("ours: %v; CNPG: %v", slices.Sorted(maps.Keys(counts.ours)), slices.Sorted(maps.Keys(counts.cnpg))))
 	})
 })

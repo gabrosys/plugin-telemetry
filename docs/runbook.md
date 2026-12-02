@@ -18,17 +18,18 @@ The plugin runs in `cnpg-system`, and the example collector in `otel`. Those two
 ## 1. What you need
 
 - Kubernetes 1.34 to 1.37.
-- CloudNativePG v1.30.1 and `main`.
+- CloudNativePG v1.30.2 and `main`.
+- PostgreSQL 18 or 19. PostgreSQL 19 needs CloudNativePG `main`: CloudNativePG 1.30 supports PostgreSQL 15 to 18.
 - cert-manager. It is tested with v1.21.3. The plugin's gRPC server uses mutual TLS with certificates from it.
 - Docker, to build the plugin image, and `make`.
 - `kubectl`. `make dev-up` also downloads one to `bin/kubectl-v1.37.2`.
 - An OTLP collector that the instance Pods can reach, over HTTP (4318) or gRPC (4317). HTTP is the default. With gRPC, each sidecar stays on one collector Pod, so set `max_connection_age` on the collector gateway to spread them: in the `otlp` receiver, under `protocols.grpc`, set `keepalive.server_parameters.max_connection_age`.
 
-For a local try, `make dev-up` creates a kind cluster with cert-manager and CloudNativePG. Set `CNPG_VERSION` (`v1.30.1` or `main`) and `KIND_CLUSTER` to any name; the Makefile's default is `plugin-telemetry-v1-30-1` for v1.30.1 and `plugin-telemetry-main` for `main`. The kind commands below pass both. Point kubectl at the cluster afterwards.
+For a local try, `make dev-up` creates a kind cluster with cert-manager and CloudNativePG. Set `CNPG_VERSION` (`v1.30.2` or `main`) and `KIND_CLUSTER` to any name; the Makefile's default is `plugin-telemetry-v1-30-2` for v1.30.2 and `plugin-telemetry-main` for `main`. The kind commands below pass both. Point kubectl at the cluster afterwards.
 
 ```bash
-KIND_CLUSTER=plugin-telemetry-v1-30-1
-CNPG_VERSION=v1.30.1
+KIND_CLUSTER=plugin-telemetry-v1-30-2
+CNPG_VERSION=v1.30.2
 make dev-up KIND_CLUSTER=${KIND_CLUSTER:?set KIND_CLUSTER, see section 1} CNPG_VERSION=${CNPG_VERSION:?set CNPG_VERSION, see section 1}
 kubectl config use-context kind-${KIND_CLUSTER:?set KIND_CLUSTER, see section 1}
 ```
@@ -46,7 +47,7 @@ Its endpoints are `http://collector.otel.svc:4318` and `http://collector.otel.sv
 
 The image package on ghcr is private, so you build the image and put it where your nodes can pull it. The plugin and the sidecar are one image. The plugin pins it by digest, and a tag is refused. Both steps below end with the digest reference in `bin/image-ref`. The next section reads it from there.
 
-On kind, `make kind-load` builds the image, loads it into the cluster and writes the reference. It also runs `make dev-up`, which re-applies cert-manager and CloudNativePG onto that cluster at the versions the Makefile pins (cert-manager v1.21.3, CloudNativePG v1.30.1 unless `CNPG_VERSION` says otherwise), and it pre-pulls the collector image on the nodes. Pass the same `KIND_CLUSTER` and `CNPG_VERSION` as for `make dev-up`. kind may print `not yet present on node ... loading` even for an unchanged image, which is harmless.
+On kind, `make kind-load` builds the image, loads it into the cluster and writes the reference. It also runs `make dev-up`, which re-applies cert-manager and CloudNativePG onto that cluster at the versions the Makefile pins (cert-manager v1.21.3, CloudNativePG v1.30.2 unless `CNPG_VERSION` says otherwise), and it pre-pulls the collector image on the nodes. Pass the same `KIND_CLUSTER` and `CNPG_VERSION` as for `make dev-up`. kind may print `not yet present on node ... loading` even for an unchanged image, which is harmless.
 
 ```bash
 make kind-load KIND_CLUSTER=${KIND_CLUSTER:?set KIND_CLUSTER, see section 1} CNPG_VERSION=${CNPG_VERSION:?set CNPG_VERSION, see section 1}
@@ -165,7 +166,7 @@ spec:
 EOF
 ```
 
-`endpoint` is the collector's base URL. For `http/protobuf`, the default protocol, the sidecar appends `/v1/metrics`. An `http://` endpoint is plaintext. Every other field is in [crd-reference.md](crd-reference.md). The sidecar exports every 30 s unless `spec.metrics.interval` says otherwise.
+`endpoint` is the collector's base URL. For `http/protobuf`, the default protocol, the sidecar appends `/v1/metrics`. An `http://` endpoint is plaintext. The sidecar doesn't set `k8s.cluster.name`; to name the Kubernetes cluster in your backend, set it in `spec.resourceAttributes`. Every other field is in [crd-reference.md](crd-reference.md). The sidecar exports every 30 s unless `spec.metrics.interval` says otherwise.
 
 A Cluster opts in with an entry in `spec.plugins`. The sidecar logs in to PostgreSQL as a read-only monitoring role, in one of two modes that you choose per Cluster with the `auth` parameter. The plugin cannot change a Cluster's PostgreSQL settings, so you add the lines each mode needs yourself. When the Cluster lacks them, its plugin status says so ([section 5](#5-check-that-it-works)).
 
@@ -173,7 +174,7 @@ Adding the plugin to a Cluster that already runs rolls its instances once, becau
 
 ### Peer mode
 
-Use it on vanilla Kubernetes. It needs no secret. The sidecar connects over the Unix socket as the role `cnpg_metrics_exporter`, which CloudNativePG creates with `pg_monitor` only. The one line you add, in `spec.postgresql.pg_ident`, maps the sidecar's OS user `nobody` to that role. The operand image must have `nobody` (UID 65534) in `/etc/passwd`. The `postgresql:18.7` minimal, standard and system images of CloudNativePG do.
+Use it on vanilla Kubernetes. It needs no secret. The sidecar connects over the Unix socket as the role `cnpg_metrics_exporter`, which CloudNativePG creates with `pg_monitor` only. The one line you add, in `spec.postgresql.pg_ident`, maps the sidecar's OS user `nobody` to that role. The operand image must have `nobody` (UID 65534) in `/etc/passwd`. The `postgresql:18.7` and `postgresql:19.0` minimal, standard and system images of CloudNativePG do.
 
 ```bash
 kubectl apply -f - <<EOF
@@ -184,7 +185,7 @@ metadata:
   namespace: $NS
 spec:
   instances: 1
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
   storage:
     size: 1Gi
   postgresql:
@@ -197,7 +198,9 @@ EOF
 
 ### Password mode
 
-Use it on any platform, and on OpenShift, where Pods run with random UIDs and peer authentication fails. You declare a monitoring role with `pg_monitor`, a Secret with its password, and `pg_hba` lines that let the role in only from the loopback addresses and reject it everywhere else. The Secret must be of type `kubernetes.io/basic-auth` with the role's name as `username`, and you label it `cnpg.io/reload` so that password changes apply at once. The sidecar alone needs a role `connectionLimit` of at least `maxConnections` + 1. `maxConnections` is `spec.metrics.limits.maxConnections` of the TelemetryExporter, and its default is 4. The sidecar frees a connection's slot once its backend has exited, or after 2 s. A backend whose connection broke during a run (a network error, a statement that did not stop at the run deadline, a session the server ended) can still count against the limit after its slot is free, until it exits. The extra connection covers one such backend. While more are left, PostgreSQL can refuse a new connection with SQLSTATE 53300 and that run fails. `instance test` ([section 5](#5-check-that-it-works)) opens its own pool of up to `maxConnections` beside the running sidecar, so a limit of 2 x `maxConnections` + 1 = 9 also leaves room for it. The example uses 10. If you raise `maxConnections`, raise the limit the same way.
+Use it on any platform, and on OpenShift, where Pods run with random UIDs and peer authentication fails. You declare a monitoring role with `pg_monitor`, a Secret with its password, and `pg_hba` lines that let the role in only from the loopback addresses and reject it everywhere else. The Secret must be of type `kubernetes.io/basic-auth` with the role's name as `username`, and you label it `cnpg.io/reload` so that password changes apply at once. The sidecar alone needs a role `connectionLimit` of at least `maxConnections` + 1. `maxConnections` is `spec.metrics.limits.maxConnections` of the TelemetryExporter, and its default is 4. The sidecar frees a connection's slot once its backend has exited, or after about 4 s when the server does not answer: closing the connection gives up after 2 s, and the ping it may send first can run 2 s past that. A backend whose connection broke during a run (a network error, a statement that did not stop at the run deadline, a session the server ended) can still count against the limit after its slot is free, until it exits. The extra connection covers one such backend. While more are left, PostgreSQL can refuse a new connection with SQLSTATE 53300 and that run fails. `instance test` ([section 5](#5-check-that-it-works)) opens its own pool of up to `maxConnections` beside the running sidecar, so a limit of 2 x `maxConnections` + 1 = 9 also leaves room for it. The example uses 10. If you raise `maxConnections`, raise the limit the same way.
+
+CloudNativePG v1.31.0-rc1 and `main` revoke `CONNECT` from `PUBLIC` on the `postgres`, `template1` and application databases of a new Cluster, and grant it to `cnpg_metrics_exporter` only (v1.31.0-rc1 `docs/src/installation_upgrade.md:381-405`). Without a grant, PostgreSQL refuses the password-mode role with `permission denied for database`. The example's `postInitApplicationSQL` grants `CONNECT` on `app` and `postgres` to `pg_monitor`, which the role is in. It runs once, when the Cluster is created, after the revoke (v1.31.0-rc1 `pkg/management/postgres/initdb.go:418,427,628`). On v1.30, where `PUBLIC` keeps `CONNECT`, it changes nothing. The sidecar connects to `app`, the application database. `postgres` lets `target_databases: ['*']` match the same databases as CloudNativePG's own exporter, and it is the default database of `instance preflight`. For a Cluster that already exists, run the same `GRANT` once on the primary, as in [reserved connections](#reserved-connections). A database created from a `Database` resource gets the same revoke and needs its own grant, for example in the resource's `spec.permissions`.
 
 ```bash
 ROLE=otel_monitor
@@ -213,9 +216,13 @@ metadata:
   namespace: $NS
 spec:
   instances: 1
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
   storage:
     size: 1Gi
+  bootstrap:
+    initdb:
+      postInitApplicationSQL:
+        - GRANT CONNECT ON DATABASE app, postgres TO pg_monitor
   managed:
     roles:
       - name: $ROLE
@@ -247,6 +254,41 @@ kubectl wait --for=condition=Ready pod -l cnpg.io/cluster=$CLUSTER,cnpg.io/podRo
 ```
 
 To opt in an existing Cluster, add the same `plugins` entry and the lines of its mode to the Cluster's manifest. Do not replace a `pg_hba` or `pg_ident` list that has lines of its own. After you edit an existing Cluster, `kubectl get pods -n $NS` shows the instances restart, one at a time.
+
+### Reserved connections
+
+When client sessions take every connection slot, PostgreSQL refuses the sidecar too. Its runs and its facts round fail, `cnpg_collector_up` is 0 and the SQL series stop until a slot frees. PostgreSQL can keep slots for a monitoring role. Ordinary roles cannot take the last `superuser_reserved_connections` + `reserved_connections` free slots. Roles with the privileges of the predefined role `pg_use_reserved_connections` can take all but the last `superuser_reserved_connections`, which stay for superusers. The defaults are 0 for `reserved_connections` and 3 for `superuser_reserved_connections`.
+
+Set `reserved_connections` to at least `maxConnections`, which is `spec.metrics.limits.maxConnections` of the TelemetryExporter, 4 by default. Leave room above that:
+
+- PostgreSQL counts free slots, not who holds them, so a superuser session takes a free slot of the reserve before it needs `superuser_reserved_connections`. CloudNativePG's instance manager connects as `postgres`, up to 3 connections per database.
+- A backend whose connection broke during a run can hold a slot until it exits, as with the role's `connectionLimit` ([password mode](#password-mode)).
+- In peer mode, CloudNativePG's own metrics exporter logs in as `cnpg_metrics_exporter` too. After the grant below it shares the reserve while Prometheus scrapes it, up to 3 connections per database it queries.
+
+The example below uses 8 for the default `maxConnections`. `superuser_reserved_connections` + `reserved_connections` must stay below `max_connections`, or PostgreSQL does not start. `reserved_connections` can only be set at server start. CloudNativePG accepts it in `spec.postgresql.parameters` and restarts the instances to apply it: the replicas first, then the primary, which waits for your switchover when `primaryUpdateStrategy` is `supervised`.
+
+```bash
+kubectl patch cluster.postgresql.cnpg.io $CLUSTER -n $NS --type merge \
+  -p '{"spec":{"postgresql":{"parameters":{"reserved_connections":"8"}}}}'
+```
+
+Then give the sidecar's role the privileges of `pg_use_reserved_connections`.
+
+- Password mode: add `pg_use_reserved_connections` to `inRoles` of the managed role, next to `pg_monitor`. CloudNativePG applies `inRoles` with `GRANT` and `REVOKE`, so it revokes a membership you grant by hand to a managed role.
+- Peer mode: CloudNativePG refuses managed roles whose names start with `cnpg_`, so grant it once by hand on the primary. CloudNativePG creates `cnpg_metrics_exporter` and keeps its attributes and its `pg_monitor` membership, but never revokes another membership. The grant is in the catalog, so it reaches the replicas and survives a failover.
+
+```bash
+PRIMARY=$(kubectl get cluster.postgresql.cnpg.io $CLUSTER -n $NS -o jsonpath='{.status.currentPrimary}')
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -c 'GRANT pg_use_reserved_connections TO cnpg_metrics_exporter'
+```
+
+Check both on the primary. Use your role's name in password mode. The commands print `8` and `t`.
+
+```bash
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -Atc 'SHOW reserved_connections'
+kubectl exec $PRIMARY -n $NS -c postgres -- psql -Atc \
+  "SELECT pg_has_role('cnpg_metrics_exporter', 'pg_use_reserved_connections', 'USAGE')"
+```
 
 ## 5. Check that it works
 
@@ -330,6 +372,8 @@ kubectl annotate cluster.postgresql.cnpg.io $CLUSTER -n $NS runbook.telemetry.ga
 | No `otel-metrics` container in the instance Pods | `problems` has `auth "<value>" is invalid: no sidecar is injected`. An invalid `auth` also removes the Cluster's identity objects until it is fixed. | Set `auth` to `peer` or `password`, or leave it out for `peer`. The instances roll once to gain the sidecar. |
 | Peer mode: `peer mode needs the pg_ident line "cnpg_metrics_exporter nobody cnpg_metrics_exporter"` | The status shows the problem at once. Every run opens a new connection, so within one query interval the sidecar logs `"msg":"gather facts"` with `FATAL: Peer authentication failed for user "cnpg_metrics_exporter" (SQLSTATE 28000)` in `error`, and `cnpg_collector_up` is 0. | Add the line to `spec.postgresql.pg_ident`. PostgreSQL reloads and no Pod restarts. The sidecar retries after 1 s, 2 s, 4 s and so on, at most every plan interval (30 s by default), so it logs `gathered facts again` within one interval of PostgreSQL loading the line. In a test, the sidecar had been failing for about 2 minutes, so the wait was at the 30 s cap, and it recovered about 30 s after the patch. |
 | Password mode: `password mode needs the passwordSecret parameter`, `no managed role uses passwordSecret "<name>" with login and pg_monitor`, `pg_hba has no line for role "<role>" from 127.0.0.1/32` (or `::1/128`), or `pg_hba has no reject line for role "<role>"` | The status is the only place these appear. They list what the Cluster spec lacks. | Add the parameter, the managed role (with `login: true` and `pg_monitor` in `inRoles`) or the `pg_hba` lines from [section 4](#password-mode). |
+| Password mode: `cnpg_collector_up` is 0 on a Cluster created by CloudNativePG v1.31.0-rc1 or `main` | The sidecar logs `gather facts` with `FATAL: permission denied for database "app" (SQLSTATE 42501)` in `error`. | Grant `CONNECT` on the database to the role or to `pg_monitor` ([section 4](#password-mode)). The sidecar retries on its own. |
+| `cnpg_collector_up` is 0 and the SQL series stop while client sessions hold every connection slot | The sidecar logs `gather facts` with `remaining connection slots are reserved` or `too many clients already` (SQLSTATE 53300) in `error`. | Reserve slots for the sidecar's role ([reserved connections](#reserved-connections)). |
 | `cnpg_otel_check{check="superuser"}` is 1 | `cnpg_collector_up` is not reported, and no query runs. The sidecar logs `query failed` with `"query":"facts"`, `"outcome":"denied"` and the error `the session role is a superuser: <role>; no query runs until the role is not a superuser`. | The sidecar must log in as a role that is not a superuser. In password mode, check the `username` in the Secret that `passwordSecret` names, and the managed role ([section 4](#password-mode)). |
 | `cnpg_otel_query_runs_total` has `outcome="denied"` | `cnpg_otel_check{check="pg_monitor"}` is 0 when the role is not in `pg_monitor`. The sidecar logs `query failed` with `"outcome":"denied"`. PostgreSQL reports it as SQLSTATE 42501. | Put the role in `pg_monitor`. In password mode that is `inRoles` of the managed role. If `pg_monitor` is held, the query reads something `pg_monitor` cannot, so change the query. |
 | Exports fail | `cnpg_otel_exports_total{outcome="error"}` rises. The sidecar logs `export metrics` with an `error.type`: `timeout`, `_OTHER`, `request_too_large`, an HTTP status such as `401` or a gRPC code such as `Unavailable`. A partly accepted export logs `export partially rejected`. The log says `export recovered` once exports work again. | Check from the Cluster's namespace that the endpoint resolves and answers, that no NetworkPolicy blocks it, and that `exporter.endpoint`, protocol and credentials match the collector. |
@@ -342,6 +386,8 @@ kubectl annotate cluster.postgresql.cnpg.io $CLUSTER -n $NS runbook.telemetry.ga
 On every clean stop of a plugin Pod, cnpg-i-machinery v0.4.2 logs an error-level line with the message `While terminating server` (`pkg/pluginhelper/http/server.go:222`). It logs it whenever the gRPC server's `Serve` returns something other than a closed-listener error, and a clean stop returns nil. The line is harmless; ignore it in alerts on error-level logs from the plugin.
 
 Every instance start can log an error-level `gather facts` line in the sidecar whose `error` contains `dial unix /controller/run/.s.PGSQL.5432: connect: no such file or directory`, followed about a second later by `gathered facts again`. PostgreSQL is not accepting connections yet, so the first facts round fails and the retry succeeds, which is harmless. A `gather facts` error that is not followed by `gathered facts again` is a real failure ([section 7](#7-troubleshooting)).
+
+A query from a Secret (`spec.monitoring.customQueriesSecret`) that fails with a PostgreSQL error logs `query failed` with the error `PostgreSQL error, SQLSTATE <code>` and no message, because PostgreSQL's message can quote the query. Look the code up in PostgreSQL's error codes appendix, or run the query by hand.
 
 ## 9. Restrict the plugin's network
 
@@ -487,7 +533,7 @@ cmp -s bin/image-ref bin/image-ref.previous && echo "same reference: nothing to 
    kubectl delete pod -l app=pull-check -n $NS
    ```
 
-   The check Pods run as the ServiceAccount `$CLUSTER`, which is the one the instance Pods use unless the Cluster sets `spec.serviceAccountName`. In that case use that name. CloudNativePG adds the Cluster's `spec.imagePullSecrets` to it. With the default ServiceAccount, a registry credential that sits on the Cluster's account would make the check fail where the instances pull fine. To use a secret directly, add `\"imagePullSecrets\":[{\"name\":\"<secret>\"}]` to the `spec` in `--overrides`. When the wait times out, `kubectl get pods -l app=pull-check -n $NS -o wide` shows which node cannot pull. Delete those Pods and fix the pull before you go on. On kind the check passes without a pull, because `make kind-load` has already put the image on the node. It guards real registries. Then change the ConfigMap. The ConfigMap comes last so that the new sidecar starts only after step 1 has applied the release's CRDs and RBAC and every plugin replica runs the new version.
+   The check Pods run as the ServiceAccount `$CLUSTER`, which is the one the instance Pods use unless the Cluster sets `spec.serviceAccountName`. In that case use that name. CloudNativePG adds the Cluster's `spec.imagePullSecrets` to it. With the default ServiceAccount, a registry credential that sits on the Cluster's account would make the check fail where the instances pull fine. To use a secret directly, add `\"imagePullSecrets\":[{\"name\":\"<secret>\"}]` to the `spec` in `--overrides`. When the wait times out, `kubectl get pods -l app=pull-check -n $NS -o wide` shows which node cannot pull. Delete those Pods and fix the pull before you go on. On kind the check passes without a pull, because `make kind-load` has already put the image on the node; it matters on real registries. Then change the ConfigMap. The ConfigMap comes last so that the new sidecar starts only after step 1 has applied the release's CRDs and RBAC and every plugin replica runs the new version.
 
    ```bash
    sed "s|^      - image=.*|      - image=$NEW_REF|" bin/install/kustomization.yaml > bin/install/kustomization.yaml.new \
@@ -508,7 +554,7 @@ cmp -s bin/image-ref bin/image-ref.previous && echo "same reference: nothing to 
    done
    ```
 
-   Each Cluster then rolls its instances one at a time. The first instance rolls within seconds of the touch. Wait until no instance Pod has another sidecar image, then until the instance Pods and every touched Cluster are Ready, and show the images after the roll. The first loop gives up after 10 minutes and says so. A Cluster with `primaryUpdateStrategy: supervised` keeps its old primary until you switch over (CloudNativePG v1.30.1, `docs/src/rolling_update.md`, "Manual updates (`supervised`)": the update is suspended after the replicas, and an image change needs a switchover), so the loop gives up for it. The first loop can also end while an instance Pod is being recreated, because a missing Pod is not listed. The Ready waits after it cover that case, so run the whole block.
+   Each Cluster then rolls its instances one at a time. The first instance rolls within seconds of the touch. Wait until no instance Pod has another sidecar image, then until the instance Pods and every touched Cluster are Ready, and show the images after the roll. The first loop gives up after 10 minutes and says so. A Cluster with `primaryUpdateStrategy: supervised` keeps its old primary until you switch over (CloudNativePG v1.30.2, `docs/src/rolling_update.md`, "Manual updates (`supervised`)": the update is suspended after the replicas, and an image change needs a switchover), so the loop gives up for it. The first loop can also end while an instance Pod is being recreated, because a missing Pod is not listed. The Ready waits after it cover that case, so run the whole block.
 
    ```bash
    rolled=0

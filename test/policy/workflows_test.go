@@ -25,6 +25,9 @@ const (
 var (
 	pinnedAction  = regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40}$`)
 	pinnedDocker  = regexp.MustCompile(`^docker://.+@sha256:[0-9a-f]{64}$`)
+	pinnedImage   = regexp.MustCompile(`^[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}$`)
+	usesLine      = regexp.MustCompile(`(?m)^\s*(?:-\s+)?uses:\s*(\S+)(.*)$`)
+	versionNote   = regexp.MustCompile(`^\s+# v\d+\.\d+\.\d+$`)
 	secretsUse    = regexp.MustCompile(`\$\{\{[^}]*\bsecrets\b|secrets:\s*inherit`)
 	privileged    = regexp.MustCompile(`pull_request_target|workflow_run`)
 	pushPattern   = regexp.MustCompile(`docker\s+push|--push\b|push:\s*true|push=true|type=registry|packages:\s*write`)
@@ -50,6 +53,7 @@ type job struct {
 }
 
 type step struct {
+	ID   string         `yaml:"id"`
 	Uses string         `yaml:"uses"`
 	Run  string         `yaml:"run"`
 	With map[string]any `yaml:"with"`
@@ -183,6 +187,16 @@ var _ = Describe("CI workflows", func() {
 				Expect(unpinned).To(BeEmpty())
 			})
 
+			It("names the release of every SHA-pinned action in a comment", func() {
+				var bare []string
+				for _, m := range usesLine.FindAllStringSubmatch(wf.raw, -1) {
+					if pinnedAction.MatchString(m[1]) && !versionNote.MatchString(m[2]) {
+						bare = append(bare, m[0])
+					}
+				}
+				Expect(bare).To(BeEmpty())
+			})
+
 			It("declares empty top-level permissions", func() {
 				Expect(isEmptyMapping(wf.doc.Permissions)).To(BeTrue())
 			})
@@ -281,6 +295,32 @@ var _ = Describe("the release workflow", func() {
 			Expect(j.Needs).To(Equal("release-please"), name)
 		}
 		Expect(publishers).NotTo(BeEmpty())
+	})
+
+	It("runs the published arm64 image's version command under QEMU", func() {
+		wf, ok := findWorkflow(releaseWorkflow)
+		Expect(ok).To(BeTrue())
+		Expect(wf.doc.Jobs).To(HaveKey("publish"))
+		steps := wf.doc.Jobs["publish"].Steps
+		qemu, build, run := -1, -1, -1
+		for i, s := range steps {
+			switch {
+			case strings.HasPrefix(s.Uses, "docker/setup-qemu-action@"):
+				qemu = i
+				Expect(s.With).To(HaveKeyWithValue("platforms", "arm64"))
+				Expect(s.With).To(HaveKeyWithValue("image", MatchRegexp(pinnedImage.String())))
+				Expect(s.With).To(HaveKeyWithValue("cache-image", false))
+			case s.ID == "build":
+				build = i
+			case strings.Contains(s.Run, "docker run --rm --platform linux/arm64"):
+				run = i
+				Expect(s.Run).To(ContainSubstring(`"${IMAGE}" version`))
+				Expect(s.Run).To(ContainSubstring("linux/arm64\""))
+			}
+		}
+		Expect(qemu).To(BeNumerically(">=", 0), "no setup-qemu-action step")
+		Expect(run).To(BeNumerically(">", build), "no arm64 run after the build")
+		Expect(build).To(BeNumerically(">", qemu))
 	})
 
 	It("versions a Go module from 0.1.0 and keeps breaking changes on 0.x", func() {

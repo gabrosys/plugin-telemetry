@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v4"
@@ -184,8 +183,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 	defer pool.Close()
 
 	plan := planner.Build(c.defs, c.settings, facts)
-	server := facts.Version
-	exec := executor.New(pool, c.settings.Limits, func() *semver.Version { return &server }, clock.RealClock{})
+	exec := executor.New(pool, c.settings.Limits, clock.RealClock{})
 
 	var (
 		samples []queries.Sample

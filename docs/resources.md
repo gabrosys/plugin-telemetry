@@ -1,6 +1,6 @@
 # Resource use
 
-Measured on kind (Kubernetes 1.37, PostgreSQL 18.7) with the commands below; each writes its numbers to `bin/measure/<name>-<cnpg>.json`. The current results ran on the code this document ships with, except the per-row figures, which ran on v0.5.0; the conversion code they measure has changed only in comments since. The runs kept as history ran on earlier code; the Environment table lists them.
+Measured on kind (Kubernetes 1.37, PostgreSQL 18.7) with the commands below; each writes its numbers to `bin/measure/<name>-<cnpg>.json`. The current results ran on v0.5.1, except the per-row figures, which ran on v0.5.0. The conversion and pool code changed after 0.5.1: `RowSamples` lost its per-column server-version check, a histogram row with an empty array exports its count and sum, a wait for a pool slot ends when the pool closes, and the series of a removed source are dropped. The figures were not rerun on that code; they will be measured again with the commands below. The runs kept as history ran on earlier code; the Environment table lists them.
 
 ## Verdicts
 
@@ -49,7 +49,7 @@ Setup: a `MetricQuerySet` `synthetic` of five queries, each returning 4800 rows 
 
 ### Result at 64Mi: missed, twice
 
-With a 64Mi limit, the kernel's OOM killer ended the sidecar (`lastState.terminated.reason: OOMKilled`) in both runs; the default is 96Mi. Both runs are kept as history: `bin/measure/series-v1.30.1-64Mi-first.json` (first run, without the pooled `pgtype.Map`, see [Allocation](#allocation)) and `bin/measure/series-v1.30.1-64Mi-rerun.json` (rerun, with it).
+With a 64Mi limit, the kernel's OOM killer ended the sidecar (`lastState.terminated.reason: OOMKilled`) in both runs; the default is 96Mi. Both runs are kept as history: the first ran without the pooled `pgtype.Map` ([Allocation](#allocation)), the rerun with it.
 
 | Quantity | First run | Rerun |
 |---|---|---|
@@ -66,7 +66,7 @@ The sidecar sets `GOMEMLIMIT` to 80% of its limit (`internal/memlimit/memlimit.g
 
 ### Result at 96Mi: met
 
-The default `sidecarMemory` is 96Mi (100663296 B), sized so that the default `maxSeriesTotal` of 50000 fits without being lowered. `GOMEMLIMIT` is then 80530636 B (80.5 MB). Run: `bin/measure/series-v1.30.1.json`, 787 s. Two earlier 96Mi runs read a highest 77631488 B (74.0 MiB) and 78082048 B (74.5 MiB).
+The default `sidecarMemory` is 96Mi (100663296 B), sized so that the default `maxSeriesTotal` of 50000 fits without being lowered. `GOMEMLIMIT` is then 80530636 B (80.5 MB). The run took 787 s. Two earlier 96Mi runs read a highest 77631488 B (74.0 MiB) and 78082048 B (74.5 MiB).
 
 | Quantity | Measured | Target |
 |---|---|---|
@@ -119,7 +119,7 @@ Result: the open-watch increase was 60 (6 per sidecar), as expected (60 +/- 5).
 
 | Quantity | Baseline window | Plugin window | Sidecar load |
 |---|---|---|---|
-| Open WATCH (start of window) | 285 | 345 | +60 (expected 60 +/- 5) |
+| Open WATCH (baseline: end of window; plugin: start of window) | 285 | 345 | +60 (expected 60 +/- 5) |
 | LIST requests | 10 | 10 | 0 |
 | WATCH requests | 1070 | 1259 | +189 (expected renewals 180 to 360) |
 
@@ -139,7 +139,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ## Per-row conversion and batching
 
-`go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/` (24 s) writes `bin/measure/bench.txt`. One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.1's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map, kept as history:
+`mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ | tee bin/measure/bench.txt` (24 s). One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.2's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map, kept as history:
 
 | Case | ns/op | B/op | allocs/op | samples/op | B per sample |
 |---|---|---|---|---|---|
@@ -150,7 +150,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ### Allocation
 
-The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (`internal/queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op (`bin/measure/bench-after.txt`).
+The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (`internal/queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op.
 
 At v0.5.0 (median of 5 runs):
 
@@ -171,16 +171,16 @@ Pipelined batches are not needed. `skippedRuns` is 0 in `sidecar-v1.30.1.json` (
 
 ## Pod shutdown
 
-The sidecar is a native sidecar, so it stops only after `postgres` has stopped. PostgreSQL's smart shutdown waits for every open session, and CloudNativePG falls back to a fast shutdown only after `smartShutdownTimeout`, 180 s by default (CloudNativePG v1.30.1 `api/v1/cluster_funcs.go` `GetSmartShutdownTimeout`). A sidecar that keeps idle sessions open between runs holds the smart shutdown to the full 180 s (182.5 s measured from the smart request to the fast one), against 0.18 s for the same Cluster without the plugin (measured on kind with CloudNativePG v1.30.1 and PostgreSQL 18.7, one instance). Idle sessions also make PostgreSQL refuse `DROP DATABASE` without `FORCE`, `CREATE DATABASE ... TEMPLATE`, `ALTER DATABASE ... RENAME` and `ALTER DATABASE ... SET TABLESPACE` on the database they are in, with SQLSTATE 55006. CloudNativePG's `Database` resource drops without `FORCE` (CloudNativePG v1.30.1 `internal/management/controller/database_controller_sql.go` `dropDatabase`).
+The sidecar is a native sidecar, so it stops only after `postgres` has stopped. PostgreSQL's smart shutdown waits for every open session, and CloudNativePG falls back to a fast shutdown only after `smartShutdownTimeout`, 180 s by default (CloudNativePG v1.30.2 `api/v1/cluster_funcs.go` `GetSmartShutdownTimeout`). A sidecar that keeps idle sessions open between runs holds the smart shutdown to the full 180 s (182.5 s measured from the smart request to the fast one), against 0.18 s for the same Cluster without the plugin (measured on kind with CloudNativePG v1.30.1 and PostgreSQL 18.7, one instance). Idle sessions also make PostgreSQL refuse `DROP DATABASE` without `FORCE`, `CREATE DATABASE ... TEMPLATE`, `ALTER DATABASE ... RENAME` and `ALTER DATABASE ... SET TABLESPACE` on the database they are in, with SQLSTATE 55006. CloudNativePG's `Database` resource drops without `FORCE` (CloudNativePG v1.30.2 `internal/management/controller/database_controller_sql.go` `dropDatabase`).
 
-The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends (`internal/pg/pool.go` `Pool`), as CloudNativePG's exporter does with `SetMaxIdleConns(0)` (CloudNativePG v1.30.1 `pkg/management/postgres/pool/pool.go`). A smart shutdown therefore waits only for the query runs and the facts round in flight. A query run has a deadline of the query timeout plus 2 s from when it has its connection (`internal/executor/executor.go` `RunTimeout`), 12 s with the default 10 s query timeout. A facts round has a deadline of the 5 s connect timeout plus two query runs (`internal/engine/engine.go` `FactsTimeout`), 29 s with the defaults. Once the shutdown has started, PostgreSQL refuses new sessions, so no new run or round joins the wait.
+The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends (`internal/pg/pool.go` `Pool`), as CloudNativePG's exporter does with `SetMaxIdleConns(0)` (CloudNativePG v1.30.2 `pkg/management/postgres/pool/pool.go`). A smart shutdown therefore waits only for the query runs and the facts round in flight. A query run has a deadline of the query timeout plus 2 s from when it has its connection (`internal/executor/executor.go` `RunTimeout`), 12 s with the default 10 s query timeout. A facts round has a deadline of the 5 s connect timeout plus two query runs (`internal/engine/engine.go` `FactsTimeout`), 29 s with the defaults. Once the shutdown has started, PostgreSQL refuses new sessions, so no new run or round joins the wait.
 
 Cost of a connection per run:
 
 - One connection per query run per database, and one per facts round. `spec.metrics.limits.maxConnections` caps how many are open at once.
 - A new session took about 1.7 ms, measured on bare PostgreSQL 18.7 over a local socket with `trust` authentication (AMD Ryzen 7 5800X). On the same setup, a new session that runs 11 monitoring queries took 5.7 ms, against 1.5 ms on a session that was already open. Password mode adds a SCRAM exchange to each connection.
 - Each release waits for the backend to exit, one round trip plus the backend's exit. On a server that does not answer, it gives up after 2 s (`internal/pg/pool.go` `closeTimeout`), and the ping it sends first can run 2 s past that (`internal/pg/config.go` `cancelDeadlineDelay`), about 4 s in all.
-- With `log_connections` and `log_disconnections` on, each connection logs up to four lines on PostgreSQL 18 (connection received, authenticated and authorized, then the disconnection). The authenticated line appears only for authentication methods that log it, and PostgreSQL 17 and earlier log fewer lines per connection. Both settings are off by default and CloudNativePG v1.30.1 does not set them.
+- With `log_connections` and `log_disconnections` on, each connection logs up to four lines on PostgreSQL 18 (connection received, authenticated and authorized, then the disconnection). The authenticated line appears only for authentication methods that log it, and PostgreSQL 17 and earlier log fewer lines per connection. Both settings are off by default and CloudNativePG v1.30.2 does not set them.
 
 The spec `test/e2e/resilience/shutdown_test.go` deletes the Pod of a one-instance Cluster with the plugin and asserts that the `postgres` container stops within 60 s of the delete. In the current runs, on CloudNativePG v1.30.1 and main, the container stopped within 1 s of the delete (its finish time is recorded to the second).
 
@@ -194,7 +194,7 @@ The spec `test/e2e/resilience/shutdown_test.go` deletes the Pod of a one-instanc
 | Docker server (`docker version --format '{{.Server.Version}}'`) | 29.2.1 |
 | kind node image | `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` (Kubernetes 1.37.0), kind v0.33.0 |
 | CloudNativePG, PostgreSQL | v1.30.1, 18.7 |
-| Code | The code this document ships with, for every current result except the per-row figures (v0.5.0, see the top). Runs kept as history, on earlier code: the two 64Mi runs (without and with the pooled map), the two earlier 96Mi runs, the per-row figures without the pooled map and with it alone, the 149 s and 201 s token Secret waits of earlier plugin runs, and the 182.5 s shutdown with idle sessions |
+| Code | v0.5.1 for every current result except the per-row figures, which ran on v0.5.0. The code has changed since (see the top). Runs kept as history, on earlier code: the two 64Mi runs (without and with the pooled map), the two earlier 96Mi runs, the per-row figures without the pooled map and with it alone, the 149 s and 201 s token Secret waits of earlier plugin runs, and the 182.5 s shutdown with idle sessions |
 
 ## Reproducing
 
@@ -206,5 +206,5 @@ Each command needs the kind cluster of its CNPG version (`KIND_CLUSTER=plugin-te
 | Sidecar at 50000 series | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=maxSeriesTotal` | 787 s (96Mi); earlier: 643 s and 775 s (64Mi), 778 s and 829 s (the earlier 96Mi runs) |
 | Plugin with 1000 Clusters | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=plugin` | 1592 s |
 | Watches | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=watches` | 3738 s |
-| Per-row cost | `go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/` | 24 s |
+| Per-row cost | `mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ \| tee bin/measure/bench.txt` | 24 s |
 | Pod shutdown | `make e2e-resilience CNPG_VERSION=v1.30.1 E2E_FOCUS='smart shutdown'` | 34 s (26 s on main) |

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/gabrosys/plugin-telemetry/internal/identity"
 	"github.com/gabrosys/plugin-telemetry/internal/operator"
@@ -17,6 +18,16 @@ import (
 )
 
 var errNoNamespace = errors.New("namespace is empty: set --namespace or POD_NAMESPACE")
+
+// newOperatorManager builds the controller manager from the in-cluster configuration.
+var newOperatorManager = func(namespace, configMap string) (manager.Manager, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load in-cluster config: %w", err)
+	}
+
+	return operator.NewManager(cfg, namespace, configMap)
+}
 
 func newOperatorCommand() *cobra.Command {
 	var (
@@ -34,6 +45,9 @@ func newOperatorCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if namespace == "" {
+				namespace = os.Getenv("POD_NAMESPACE")
+			}
+			if namespace == "" {
 				return errNoNamespace
 			}
 
@@ -42,12 +56,7 @@ func newOperatorCommand() *cobra.Command {
 				return fmt.Errorf("metrics flags: %w", err)
 			}
 
-			cfg, err := rest.InClusterConfig()
-			if err != nil {
-				return fmt.Errorf("load in-cluster config: %w", err)
-			}
-
-			mgr, err := operator.NewManager(cfg, namespace, configMap)
+			mgr, err := newOperatorManager(namespace, configMap)
 			if err != nil {
 				return fmt.Errorf("build manager: %w", err)
 			}
@@ -109,8 +118,7 @@ func newOperatorCommand() *cobra.Command {
 			"like exporter.endpoint; none are exported when empty")
 	f.DurationVar(&metricsInterval, "metrics-interval", settings.Defaults().Exporter.Interval,
 		"export interval of the plugin's self-metrics")
-	f.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"),
-		"namespace of the ConfigMap; defaults to $POD_NAMESPACE")
+	f.StringVar(&namespace, "namespace", "", "namespace of the ConfigMap; defaults to $POD_NAMESPACE")
 
 	for _, name := range []string{"server-address", "server-cert", "server-key", "client-cert", "sidecar-image-configmap"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {

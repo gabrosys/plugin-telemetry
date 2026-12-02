@@ -29,6 +29,8 @@ type Component string
 const (
 	ComponentEngine Component = "engine"
 	ComponentPlugin Component = "plugin"
+	// ComponentExport is the export metrics, which the engine and the plugin both report.
+	ComponentExport Component = "export"
 )
 
 // Metric describes one self-metric.
@@ -64,11 +66,12 @@ func Catalogue() []Metric {
 	return out
 }
 
-// ByComponent returns the catalogue metrics of one component, in catalogue order.
+// ByComponent returns the catalogue metrics c reports, in catalogue order: for the engine and the
+// plugin, their own and the export metrics.
 func ByComponent(c Component) []Metric {
 	var out []Metric
 	for _, m := range Catalogue() {
-		if m.Component == c {
+		if m.Component == c || (m.Component == ComponentExport && c != ComponentExport) {
 			out = append(out, m)
 		}
 	}
@@ -82,8 +85,9 @@ type section struct {
 }
 
 var sections = []section{
-	{ComponentEngine, "Engine", "Metrics the sidecar in each instance Pod reports about itself."},
+	{ComponentEngine, "Engine", "Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list.\n\nNot produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_timestamp` and its cache metrics `cnpg_cache_hits` and `cnpg_cache_miss`, which describe its 30 s query cache; `cnpg_otel_query_runs_total` and `cnpg_otel_query_last_success_timestamp_seconds` cover the same ground per query. CNPG's `process_*` metrics have no counterpart. In place of its `go_*` metrics, the sidecar exports its own Go runtime metrics under their OpenTelemetry names (`go.*`). The sidecar's sessions show in `pg_stat_activity` with `application_name` `cnpg_otel_engine`."},
 	{ComponentPlugin, "Plugin", "Metrics the plugin process reports about itself. They are exported only when `operator` gets `--metrics-endpoint`."},
+	{ComponentExport, "Export", "Metrics the sidecar and the plugin each report about their own OTLP exports, under the resource of the process that exports."},
 }
 
 // Render writes the Markdown catalogue to w, one section with a table per component.

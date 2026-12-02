@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-logr/logr"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/go-logr/logr/funcr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +25,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/safe"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -46,8 +46,6 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 		Expect(server.Terminate(ctx)).To(Succeed())
 	})
 }, NodeTimeout(5*time.Minute))
-
-var serverVersion = semver.MustParse("18.0.7")
 
 func limits() settings.Limits {
 	return settings.Limits{
@@ -75,8 +73,7 @@ func newPoolOf(l settings.Limits, maxConns int) *pg.Pool {
 }
 
 func newExecutor(pool *pg.Pool, l settings.Limits) *executor.Executor {
-	return executor.New(pool, l, func() *semver.Version { return serverVersion },
-		clocktesting.NewFakePassiveClock(time.Now()))
+	return executor.New(pool, l, clocktesting.NewFakePassiveClock(time.Now()))
 }
 
 // jobFor returns a job of a query with a label column "datname" and a gauge column "value".
@@ -132,7 +129,7 @@ var _ = Describe("Executor", func() {
 		var cm struct {
 			Data map[string]string `yaml:"data"`
 		}
-		Expect(yaml.Unmarshal(fixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.1.yaml"), &cm)).To(Succeed())
+		Expect(yaml.Unmarshal(fixture.Read(GinkgoTB(), "../queries/testdata", "default-monitoring-v1.30.2.yaml"), &cm)).To(Succeed())
 		parsed, err := queries.Parse([]byte(cm.Data["queries"]))
 		Expect(err).NotTo(HaveOccurred())
 		for k, q := range queries.Builtin() {
@@ -161,8 +158,7 @@ var _ = Describe("Executor", func() {
 		def.QueryTimeout = 10 * time.Second
 		def.LockTimeout = 5 * time.Second
 		p := newPool(def)
-		e := executor.New(p, def, func() *semver.Version { return &facts.Version },
-			clocktesting.NewFakePassiveClock(time.Now()))
+		e := executor.New(p, def, clocktesting.NewFakePassiveClock(time.Now()))
 		samples := 0
 		for _, job := range plan.Jobs {
 			res := e.Run(ctx, job)
@@ -430,15 +426,21 @@ var _ = Describe("Executor", func() {
 		Expect(res.Samples).To(BeNil())
 	})
 
-	It("recovers a panic in a run, logs its stack and reports error", func(ctx SpecContext) {
+	It("recovers a panic in a run, logs its stack at the default level once and reports error", func(ctx SpecContext) {
+		safe.Reset()
+		DeferCleanup(safe.Reset)
 		var out []string
-		logger := funcr.New(func(_, args string) { out = append(out, args) }, funcr.Options{Verbosity: 1})
+		logger := funcr.New(func(_, args string) { out = append(out, args) }, funcr.Options{})
 		logCtx := ctrllog.IntoContext(ctx, logger)
 
 		res := exec.Run(logCtx, planner.Job{Query: "broken", Database: "postgres"})
 		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeError))
-		Expect(res.Err).To(HaveOccurred())
-		Expect(out).To(ContainElement(And(ContainSubstring(`"stack"=`), ContainSubstring(`"query"="broken"`))))
+		Expect(res.Err).To(MatchError(ContainSubstring("panic")))
+		Expect(out).To(ConsistOf(And(ContainSubstring(`"stack"=`), ContainSubstring("broken"))))
+
+		res = exec.Run(logCtx, planner.Job{Query: "broken", Database: "postgres"})
+		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeError))
+		Expect(out).To(HaveLen(1), "a second panic at the same site logs nothing")
 	})
 
 	It("does not cut a slow connect at the interval", func(ctx SpecContext) {

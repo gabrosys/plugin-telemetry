@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
 )
@@ -32,4 +34,11 @@ func SetKubeSources(
 	prevRun, prevSnap := newKubeSource, snapshotKubeSource
 	newKubeSource, snapshotKubeSource = run, snap
 	return func() { newKubeSource, snapshotKubeSource = prevRun, prevSnap }
+}
+
+// SetOperatorManager replaces the constructor of the operator's manager and returns the function that restores it.
+func SetOperatorManager(f func(namespace, configMap string) (manager.Manager, error)) (restore func()) {
+	prev := newOperatorManager
+	newOperatorManager = f
+	return func() { newOperatorManager = prev }
 }

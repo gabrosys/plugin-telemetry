@@ -13,7 +13,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
-// builtinHelp is the Help text of each metric in CNPG v1.30.1 pg_collector.go:148-153,160-166,173-180,217-272.
+// builtinHelp is the Help text of each metric in CNPG v1.30.2 pg_collector.go:148-153,160-166,173-180,217-272.
 var builtinHelp = map[string]string{
 	"cnpg_collector_pg_wal": "Total size in bytes of WAL segments in the '/var/lib/postgresql/data/pgdata/pg_wal' directory " +
 		" computed as (wal_segment_size * count)",
@@ -141,6 +141,7 @@ var _ = Describe("Builtin", func() {
 
 		for version, want := range map[string][2]bool{
 			"13.0.9": {false, false}, "14.0.0": {true, true}, "17.0.5": {true, true}, "18.0.7": {true, false},
+			"19.0.0": {true, false},
 		} {
 			v := semver.MustParse(version)
 			Expect(defs[queries.KeyStatWAL].RunOnServer.Check(v)).To(Equal(want[0]), version)

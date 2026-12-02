@@ -153,6 +153,7 @@ func (p *Pool) dial(ctx context.Context, database string) (*pgx.Conn, func(), er
 				b = &backoff{}
 				p.failed[database] = b
 			}
+			// The delay counts only the earlier failures, so the first one waits 1s and each next one doubles it.
 			b.retryAt = p.clk.Now().Add(BackoffDelay(b.failures, p.maxBackoff))
 			b.failures++
 			b.last = err
@@ -217,12 +218,13 @@ func (p *Pool) release(ctx context.Context, conn *pgx.Conn, database string) {
 	p.mu.Unlock()
 }
 
-// Close makes AcquireWithin and AcquireNow fail with ErrPoolClosed. Connections in use are closed when they
-// are released.
+// Close makes AcquireWithin and AcquireNow fail with ErrPoolClosed, waiting ones included. Connections in use
+// are closed when they are released.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.closed = true
+	p.notifyLocked()
 }
 
 func (p *Pool) notifyLocked() {

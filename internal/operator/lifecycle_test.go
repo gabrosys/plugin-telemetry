@@ -137,7 +137,7 @@ var _ = Describe("Lifecycle", func() {
 		))
 	})
 
-	for _, fixture := range []string{"pod-v1.30.1", "pod-main"} {
+	for _, fixture := range []string{"pod-v1.30.2", "pod-main"} {
 		Context("with the "+fixture+" Pod", func() {
 			var pod []byte
 
@@ -361,6 +361,20 @@ var _ = Describe("Lifecycle", func() {
 		Expect(resp.GetJsonPatch()).To(BeEmpty())
 	})
 
+	It("skips an object whose apiVersion is not v1 Pod", func(ctx context.Context) {
+		pod := map[string]any{}
+		Expect(json.Unmarshal(fixturePod("pod-main"), &pod)).To(Succeed())
+		pod["apiVersion"] = "example.com/v1"
+		raw, err := json.Marshal(pod)
+		Expect(err).NotTo(HaveOccurred())
+
+		resp, err := srv.LifecycleHook(ctx, request(lifecycle.OperatorOperationType_TYPE_EVALUATE,
+			clusterJSON(ours(nil)), raw))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp).NotTo(BeNil())
+		Expect(resp.GetJsonPatch()).To(BeEmpty())
+	})
+
 	It("rejects a malformed Cluster", func(ctx context.Context) {
 		_, err := srv.LifecycleHook(ctx, request(lifecycle.OperatorOperationType_TYPE_EVALUATE,
 			[]byte(`{"spec":`), fixturePod("pod-main")))
@@ -495,10 +509,10 @@ var _ = Describe("Lifecycle logging", func() {
 			)))
 		},
 		Entry("a malformed Cluster", []byte(`{"spec":`), []byte(`{"kind":"Pod"}`), "decode cluster"),
-		Entry("a malformed object", clusterJSON(ours(nil)), []byte(`{"kind":`), "get object kind"),
+		Entry("a malformed object", clusterJSON(ours(nil)), []byte(`{"kind":`), "decode object metadata"),
 		Entry("an object whose metadata does not decode", clusterJSON(ours(nil)),
 			[]byte(`{"kind":"Pod","metadata":"x"}`), "decode object metadata"),
-		Entry("a Pod that does not decode", clusterJSON(ours(nil)), []byte(`{"kind":"Pod","spec":"x"}`), "decode pod"),
+		Entry("a Pod that does not decode", clusterJSON(ours(nil)), []byte(`{"apiVersion":"v1","kind":"Pod","spec":"x"}`), "decode pod"),
 	)
 
 	It("logs the lifecycle hook line at debug level only", func(ctx context.Context) {

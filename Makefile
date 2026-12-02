@@ -16,6 +16,7 @@ GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION := v1.9.0
 CONTROLLER_GEN_VERSION := v0.23.0
 CRD_REF_DOCS_VERSION := v0.3.0
+# v1.7.12 rejects the ubuntu-26.04 runner label, so the workflows stay on ubuntu-24.04.
 ACTIONLINT_VERSION := v1.7.12
 KIND_VERSION := v0.33.0
 KUBECTL_VERSION := v1.37.2
@@ -30,8 +31,15 @@ KUBECTL := $(BIN)/kubectl-$(KUBECTL_VERSION)
 CMCTL := $(BIN)/cmctl-$(CMCTL_VERSION)
 
 KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
-CNPG_VERSION ?= v1.30.1
-POSTGRES_IMAGE ?= ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:13f5dc1b42c5d96233724be976740df031136ca013f98a56a2877a62b362b453
+CNPG_VERSION ?= v1.30.2
+# PostgreSQL major of the operand image: 18 or 19. CNPG 1.30 supports 15 to 18, so 19 needs CNPG_VERSION=main.
+PG_MAJOR ?= 18
+POSTGRES18_IMAGE := ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:1af62b4632729943943c9cbb1735ad9616b590c34e31c7cbf40a93078f2c2abd
+POSTGRES_IMAGE ?= $(POSTGRES$(PG_MAJOR)_IMAGE)
+ifeq ($(POSTGRES_IMAGE),)
+$(error PG_MAJOR must be 18 or 19, not "$(PG_MAJOR)")
+endif
 COLLECTOR_IMAGE ?= otel/opentelemetry-collector:0.165.0@sha256:34b24b740c3c88d3467740e8642a397c13898ef76d7295c5425164c482ed1b73
 E2E_SUITES := admission engine plugin collector-metrics resilience
 KIND_E2E_SUITES := $(filter-out engine,$(E2E_SUITES))
@@ -60,6 +68,7 @@ BUILDX_BUILDER ?=
 help: ## Show the available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_%-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '  %-16s %s\n' 'e2e-<suite>' 'Run an e2e suite on the kind environment ($(KIND_E2E_SUITES)); E2E_FOCUS=<regex> runs matching specs only'
+	@printf '  %-16s %s\n' 'PG_MAJOR=18|19' 'PostgreSQL image of test-integration, e2e-engine and the kind targets; with 19 the kind targets need CNPG_VERSION=main'
 
 .PHONY: build
 build: ## Build bin/plugin-telemetry and compile every package
@@ -93,7 +102,7 @@ image-multiarch: ## Build all platforms with an SBOM into bin/image-oci
 		--output type=oci,dest=$(BIN)/image-oci,tar=false,rewrite-timestamp=true .
 
 .PHONY: dev-up
-dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.1|main)
+dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.2|main)
 	$(DEV_ENV) hack/dev-env.sh up
 
 .PHONY: dev-down
@@ -103,6 +112,7 @@ dev-down: $(KIND) ## Delete the kind environment
 .PHONY: kind-load
 kind-load: image dev-up $(KIND) ## Load the plugin image into kind, pull the collector image on its nodes and record the plugin digest reference in bin/image-ref
 	$(KIND) load docker-image $(IMG) --name $(KIND_CLUSTER)
+# crictl pull, because kind load fails on the digest-pinned multi-arch collector index.
 	for node in $$($(KIND) get nodes --name $(KIND_CLUSTER)); do docker exec $$node crictl pull $(COLLECTOR_IMAGE) || exit 1; done
 	mkdir -p $(BIN)
 	KIND=$(KIND) hack/kind-image-ref.sh $(KIND_CLUSTER) $(IMG) > $(BIN)/image-ref
@@ -136,7 +146,7 @@ e2e-engine: build ## Run the engine e2e suite with Docker, without kind (E2E_FOC
 	ENGINE_BIN=$(BIN)/plugin-telemetry POSTGRES_IMAGE=$(POSTGRES_IMAGE) COLLECTOR_IMAGE=$(COLLECTOR_IMAGE) \
 		$(call ginkgo-run,engine,test/e2e/engine)
 
-E2E_MATRIX_CNPG ?= v1.30.1 main
+E2E_MATRIX_CNPG ?= v1.30.2 main
 E2E_MATRIX_SUITES ?= $(KIND_E2E_SUITES)
 
 # One lane: the suites in order on one kind cluster.
@@ -160,7 +170,8 @@ e2e-matrix: image $(KIND) $(KUBECTL) $(CMCTL) ## Run the kind suites on one kind
 	exit $$failed
 
 .PHONY: lint
-lint: $(GOLANGCI_LINT) ## Run linters and the vulnerability scan
+lint: $(GOLANGCI_LINT) ## Check go.mod is tidy, run linters and the vulnerability scan
+	$(GO) mod tidy -diff
 	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 	$(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)

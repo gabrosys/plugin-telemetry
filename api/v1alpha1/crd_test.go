@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,7 +84,8 @@ func loadCRD(name string) *crd {
 	}
 }
 
-// create runs what the API server runs on create: pruning, OpenAPI validation, list-type checks, then CEL.
+// create runs what the API server runs on create: pruning, OpenAPI validation, list-type checks, then CEL
+// unless a blocking error came first. It leaves out the server's "rules were not checked" notice.
 func (c *crd) create(object []byte) []string {
 	GinkgoHelper()
 
@@ -100,12 +102,22 @@ func (c *crd) create(object []byte) []string {
 
 	errs := apiservervalidation.ValidateCustomResource(nil, obj, c.openapi)
 	errs = append(errs, listtype.ValidateListSetsAndMaps(nil, c.structural, obj)...)
-	if len(errs) == 0 {
+	if !hasBlockingErr(errs) {
 		celErrs, _ := c.cel.Validate(context.Background(), nil, c.structural, obj, nil, celconfig.RuntimeCELCostBudget)
 		errs = append(errs, celErrs...)
 	}
 
 	return append(problems, errorStrings(errs)...)
+}
+
+// hasBlockingErr reports the error types that make the API server skip CEL (apiextensions-apiserver
+// pkg/registry/customresource/strategy.go).
+func hasBlockingErr(errs field.ErrorList) bool {
+	blocking := []field.ErrorType{
+		field.ErrorTypeNotSupported, field.ErrorTypeRequired, field.ErrorTypeTooLong, field.ErrorTypeTooMany, field.ErrorTypeTypeInvalid,
+	}
+
+	return slices.ContainsFunc(errs, func(err *field.Error) bool { return slices.Contains(blocking, err.Type) })
 }
 
 func errorStrings(errs field.ErrorList) []string {
@@ -147,13 +159,21 @@ func kindOf(object []byte) string {
 	return meta.Kind
 }
 
-func wantOf(object []byte) string {
+// wantsOf returns a matcher per leading want line, in order.
+func wantsOf(object []byte) []any {
 	GinkgoHelper()
 
-	first, _, _ := strings.Cut(string(object), "\n")
-	Expect(first).To(HavePrefix(wantPrefix), "an invalid fixture starts with a want line")
+	var wants []any
+	for _, line := range strings.Split(string(object), "\n") {
+		want, ok := strings.CutPrefix(line, wantPrefix)
+		if !ok {
+			break
+		}
+		wants = append(wants, ContainSubstring(want))
+	}
+	Expect(wants).NotTo(BeEmpty(), "an invalid fixture starts with a want line")
 
-	return strings.TrimPrefix(first, wantPrefix)
+	return wants
 }
 
 var _ = Describe("the generated CRDs", func() {
@@ -183,7 +203,7 @@ var _ = Describe("the generated CRDs", func() {
 			object := fixture.Read(GinkgoTB(), "testdata", file)
 
 			problems := loadCRD(crdFor(kindOf(object))).create(object)
-			Expect(problems).To(HaveExactElements(ContainSubstring(wantOf(object))))
+			Expect(problems).To(HaveExactElements(wantsOf(object)...))
 		},
 		func() []TableEntry {
 			var entries []TableEntry
@@ -234,7 +254,7 @@ var _ = Describe("the generated CRDs", func() {
 
 			Expect(definitions([]byte(cnpgYAML))).To(Equal(definitions(roundTripped)))
 		},
-		Entry("v1.30.1", "v1.30.1"),
+		Entry("v1.30.2", "v1.30.2"),
 		Entry("main", "main"),
 	)
 

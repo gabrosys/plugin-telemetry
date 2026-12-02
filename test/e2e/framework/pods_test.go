@@ -1,9 +1,17 @@
 package framework_test
 
 import (
+	"context"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
 	"github.com/gabrosys/plugin-telemetry/internal/preflight"
@@ -74,4 +82,37 @@ var _ = Describe("SidecarRestarts", func() {
 		Expect(framework.SidecarRestarts(pod)).To(Equal(int32(2)))
 		Expect(framework.SidecarRestarts(&corev1.Pod{})).To(Equal(int32(0)))
 	})
+})
+
+var _ = Describe("RunPod", func() {
+	It("fails when the image cannot be pulled", func(ctx SpecContext) {
+		c := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if err := c.Get(ctx, key, obj, opts...); err != nil {
+					return err
+				}
+				pod, ok := obj.(*corev1.Pod)
+				Expect(ok).To(BeTrue())
+				pod.Status = corev1.PodStatus{
+					Phase: corev1.PodPending,
+					ContainerStatuses: []corev1.ContainerStatus{{Name: "run", State: corev1.ContainerState{
+						Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "Back-off pulling image"},
+					}}},
+				}
+
+				return nil
+			},
+		}).Build()
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "run"},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "run", Image: "example.invalid/missing"}}},
+		}
+
+		runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, err := framework.RunPod(runCtx, c, &rest.Config{}, pod)
+		Expect(err).To(MatchError(framework.ErrImagePull))
+		Expect(err).To(MatchError(ContainSubstring("ImagePullBackOff")))
+		Expect(runCtx.Err()).NotTo(HaveOccurred(), "RunPod waited for a terminal phase")
+	}, SpecTimeout(10*time.Second))
 })

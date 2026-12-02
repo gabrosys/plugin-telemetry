@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cnpg: ${{ fromJSON(inputs.suite == 'engine' && '["none"]' || '["v1.30.1","main"]') }}
+        cnpg: ${{ fromJSON(inputs.suite == 'engine' && '["none"]' || '["v1.30.2","main"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

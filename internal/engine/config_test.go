@@ -23,8 +23,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
-
 	"github.com/Masterminds/semver/v3"
 	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
@@ -35,7 +33,9 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
@@ -54,6 +54,8 @@ type memConfig struct {
 	calls       int             // of Settings
 	watchErr    []error         // returned at once by the next Watch calls, one each
 	panics      int             // the next Settings calls that panic
+	readPanics  map[string]int  // per file, the read, counted from 1, that panics
+	readsPanic  map[string]int  // per file, the read, counted from 1, from which every second read panics
 	watchPanics int             // the next Watch calls that panic
 	watches     int             // Watch calls
 	watched     func() []string // the files Watch was given
@@ -68,7 +70,7 @@ func (c *memConfig) Name() string { return "mem" }
 
 func (*memConfig) Sensitive(string) bool { return false }
 
-func (*memConfig) Cluster() (*apiv1.Cluster, bool) { return nil, false }
+func (*memConfig) Cluster() (*builtin.Cluster, bool) { return nil, false }
 
 func (c *memConfig) Settings() (settings.Settings, []byte, error) {
 	c.mu.Lock()
@@ -92,6 +94,12 @@ func (c *memConfig) ReadFile(name string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads[name]++
+	if c.reads[name] == c.readPanics[name] {
+		panic("read broke")
+	}
+	if from, ok := c.readsPanic[name]; ok && c.reads[name] >= from && (c.reads[name]-from)%2 == 0 {
+		panic("read broke")
+	}
 	if err := c.fileErrs[name]; err != nil {
 		return nil, fmt.Errorf("get %s: %w", name, err)
 	}
@@ -327,6 +335,7 @@ func run(cfg func(url string) *memConfig, facts factsFunc) *harness {
 // runOptions change what run gives the engine.
 type runOptions struct {
 	env    map[string]string              // what Getenv reads; unset variables are empty
+	getenv func(string) string            // replaces env when set
 	config func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
 }
 
@@ -355,12 +364,16 @@ func runWith(cfg func(url string) *memConfig, facts factsFunc, o runOptions) *ha
 	if o.config != nil {
 		config = o.config(h.cfg)
 	}
+	getenv := o.getenv
+	if getenv == nil {
+		getenv = func(name string) string { return o.env[name] }
+	}
 	go func() {
 		done <- engine.RunWith(ctx, engine.Options{
 			Config: config,
 			Clock:  factsClock{FakeClock: h.clk, h: h},
 			Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
-			Getenv: func(name string) string { return o.env[name] },
+			Getenv: getenv,
 		}, gather)
 	}()
 	h.stopEngine = func() {
@@ -639,6 +652,31 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		Expect(h.debounceTimers()).To(Equal(armed + 1))
 	})
 
+	It("drops the load series of a source that leaves the configuration at the next export", func() {
+		h := run(func(url string) *memConfig {
+			files := httpFiles()
+			files["/mem/extra.yaml"] = gamma
+			doc := strings.Replace(httpSettings(url), "  - /mem/queries.yaml\n", "  - /mem/queries.yaml\n  - /mem/extra.yaml\n", 1)
+			return newMemConfig(doc, files)
+		}, unreachable)
+		extra := map[string]string{"source": "/mem/extra.yaml"}
+		h.advance(h.has("cnpg_otel_config_loads_total", map[string]string{"source": "/mem/extra.yaml", "outcome": "ok"}, 1))
+
+		h.cfg.set(func() { h.cfg.doc = strings.Replace(h.cfg.doc, "  - /mem/extra.yaml\n", "", 1) })
+		h.reload()
+		h.advance(h.has("cnpg_otel_config_info", generation("2"), 1))
+		since := len(h.requests())
+		h.advance(func() bool { return len(h.requests()) > since })
+
+		var left []point
+		for _, p := range requestPoints(h.requests()[len(h.requests())-1], "cnpg_otel_config_loads_total") {
+			if matches(p.attrs, extra) {
+				left = append(left, p)
+			}
+		}
+		Expect(left).To(BeEmpty())
+	})
+
 	It("reloads on a settings or sources change and not on identical bytes", func() {
 		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
 		loads := map[string]string{"source": "mem", "outcome": "ok"}
@@ -844,6 +882,100 @@ var _ = Describe("An engine on an in-memory Config", func() {
 		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
 		h.reload()
 		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
+	})
+
+	It("applies the same input again after a reload panics past the digest", func() {
+		h := run(func(url string) *memConfig {
+			c := newMemConfig(httpSettings(url), httpFiles())
+			// The digest reads the source first; the load reads it second.
+			c.readPanics = map[string]int{"/mem/queries.yaml": 2}
+			return c
+		}, unreachable)
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+		h.reload()
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
+	})
+
+	It("reloads the same input again a debounce after a reload panics, with no change notification", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(1))
+		h.cfg.set(func() {
+			h.cfg.doc = strings.Replace(h.cfg.doc, "defaultInterval: 30s", "defaultInterval: 31s", 1)
+			// The digest reads the source first; the load reads it second.
+			h.cfg.readPanics = map[string]int{"/mem/queries.yaml": h.cfg.reads["/mem/queries.yaml"] + 2}
+		})
+		h.change()
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+		Eventually(func() bool { return h.debounceTimers() > h.cfg.settingsCalls()-1 }).Should(BeTrue())
+		h.clk.Step(engine.Debounce)
+		Eventually(func() int { return h.logged(`"msg"="configuration applied"`) }).Should(Equal(2))
+	})
+
+	It("retries a reload that panics every time once per debounce and logs the panic once", func() {
+		h := run(func(url string) *memConfig {
+			c := newMemConfig(httpSettings(url), httpFiles())
+			c.panics = 100
+			return c
+		}, unreachable)
+		Eventually(h.cfg.settingsCalls).Should(Equal(1))
+		for i := 1; i <= 3; i++ {
+			Eventually(h.debounceTimers).Should(Equal(i))
+			h.clk.Step(engine.Debounce)
+			Eventually(h.cfg.settingsCalls).Should(Equal(i + 1))
+		}
+		Consistently(h.cfg.settingsCalls, 200*time.Millisecond).Should(Equal(4))
+		Expect(h.logged("recovered from a panic")).To(Equal(1))
+	})
+
+	It("counts a reload that panics as an error, not ok", func() {
+		h := run(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable)
+		ok := map[string]string{"source": "mem", "outcome": "ok"}
+		failed := map[string]string{"source": "mem", "outcome": "error"}
+		h.advance(h.has("cnpg_otel_config_loads_total", ok, 1))
+		n := h.cfg.settingsCalls()
+		h.cfg.set(func() {
+			h.cfg.doc = strings.Replace(h.cfg.doc, "defaultInterval: 30s", "defaultInterval: 31s", 1)
+			// The digest reads the source first and the load second, so every load from now on panics.
+			h.cfg.readsPanic = map[string]int{"/mem/queries.yaml": h.cfg.reads["/mem/queries.yaml"] + 2}
+		})
+		h.change()
+		h.advance(func() bool { return h.cfg.settingsCalls() >= n+3 })
+		since := len(h.requests())
+		h.advance(func() bool { return len(h.requests()) > since+1 })
+
+		okLoads, _ := h.lastValue("cnpg_otel_config_loads_total", ok)
+		Expect(okLoads).To(Equal(1.0))
+		failedLoads, found := h.lastValue("cnpg_otel_config_loads_total", failed)
+		Expect(found).To(BeTrue(), "a panicking reload counts an error")
+		Expect(failedLoads).To(BeNumerically(">=", 2))
+	})
+
+	It("shuts down the exporter a reload built before it panicked", func() {
+		var mu sync.Mutex // guards built
+		var built []*export.Exporter
+		DeferCleanup(engine.SetNewExporter(func(ctx context.Context, s settings.Exporter, read sources.ReadFile) (*export.Exporter, error) {
+			exp, err := export.NewExporter(ctx, s, read)
+			if err == nil {
+				mu.Lock()
+				built = append(built, exp)
+				mu.Unlock()
+			}
+			return exp, err
+		}))
+		h := runWith(func(url string) *memConfig { return newMemConfig(httpSettings(url), httpFiles()) }, unreachable,
+			runOptions{getenv: func(name string) string {
+				if name == "POD_UID" { // read only for the export loop's resource, after the exporter is built
+					panic("getenv broke")
+				}
+				return ""
+			}})
+		Eventually(func() int { return h.logged("recovered from a panic") }).Should(Equal(1))
+
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(built).To(HaveLen(1))
+		Expect(built[0].Shutdown(context.Background())).To(MatchError(ContainSubstring("exporter is shutdown")),
+			"the engine already shut it down")
 	})
 
 	It("runs the next facts round after factsWait(1) when a round panics, and keeps handling events", func() {

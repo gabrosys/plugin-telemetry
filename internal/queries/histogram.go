@@ -13,9 +13,9 @@ import (
 var typeMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
 
 // histogramFrom builds a histogram as CNPG's histogram.NewFromRawData does (pkg/management/postgres/metrics/histogram/histogram.go:50-110
-// at v1.30.1). The arrays arrive as text and are parsed with pgtype. It reports false when the bounds or
-// the _bucket column is missing, when either array is empty, malformed or multi-dimensional, when a
-// bound is NaN, or when a present _sum or _count does not convert.
+// at v1.30.2). The arrays arrive as text and are parsed with pgtype. It reports false when the bounds or
+// the _bucket column is missing, when either array is NULL, malformed or multi-dimensional, when a
+// bound is NaN, or when a present _sum or _count does not convert. An empty array gives no buckets.
 func histogramFrom(name string, byName map[string]any) (*Histogram, bool) {
 	rawBounds, ok := byName[name]
 	if !ok {
@@ -48,7 +48,7 @@ func histogramFrom(name string, byName map[string]any) (*Histogram, bool) {
 		return nil, false
 	}
 	bounds, counts := boundArray.Elements, countArray.Elements
-	if len(bounds) == 0 || len(counts) == 0 || slices.ContainsFunc(bounds, math.IsNaN) {
+	if slices.ContainsFunc(bounds, math.IsNaN) {
 		return nil, false
 	}
 
@@ -70,13 +70,11 @@ func histogramFrom(name string, byName map[string]any) (*Histogram, bool) {
 	return h, true
 }
 
-// scanArray parses the text form of a Postgres array into dst and reports whether it could; NULL leaves
-// dst empty.
+// scanArray parses the text form of a Postgres array into dst and reports whether it could. NULL fails,
+// as CNPG rejects the nil slice lib/pq scans it to.
 func scanArray(oid uint32, raw any, dst any) bool {
 	var text []byte
 	switch v := raw.(type) {
-	case nil:
-		return true
 	case string:
 		text = []byte(v)
 	case []byte:

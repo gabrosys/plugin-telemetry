@@ -75,6 +75,19 @@ var _ = Describe("Catalogue", func() {
 			Expect(m.Description).NotTo(BeEmpty(), m.Name)
 		}
 		Expect(got).To(Equal([]row{
+			{"cnpg_otel_exports_total", "counter", "{export}", []string{"outcome"}},
+			{"cnpg_otel_last_export_success_timestamp_seconds", "gauge", "s", nil},
+			{
+				"otel.sdk.exporter.metric_data_point.exported", "counter", "{data_point}",
+				[]string{"error.type", "otel.component.type", "otel.component.name", "server.address", "server.port"},
+			},
+			{
+				"otel.sdk.exporter.operation.duration", "histogram", "s",
+				[]string{
+					"error.type", "http.response.status_code", "otel.component.type",
+					"otel.component.name", "server.address", "server.port",
+				},
+			},
 			{"cnpg_otel_plugin_hook_calls_total", "counter", "{call}", []string{"service", "operation", "outcome"}},
 			{"cnpg_otel_plugin_hook_duration_seconds", "histogram", "s", []string{"service", "operation"}},
 			{"cnpg_otel_plugin_identity_reconciles_total", "counter", "{reconcile}", []string{"outcome", "reason"}},
@@ -90,7 +103,7 @@ var _ = Describe("Catalogue", func() {
 
 	It("gives every metric a known component", func() {
 		for _, m := range selfmetrics.Catalogue() {
-			Expect(m.Component).To(BeElementOf(selfmetrics.ComponentEngine, selfmetrics.ComponentPlugin), m.Name)
+			Expect(m.Component).To(BeElementOf(selfmetrics.ComponentEngine, selfmetrics.ComponentPlugin, selfmetrics.ComponentExport), m.Name)
 		}
 	})
 
@@ -103,12 +116,19 @@ var _ = Describe("Catalogue", func() {
 		Expect(strings.Index(text, "## Engine")).To(BeNumerically("<", strings.Index(text, "cnpg_otel_query_runs_total")))
 	})
 
+	It("lists the export metrics once, in an export section after the plugin section", func() {
+		text := string(fixture.Read(GinkgoTB(), goldenDir, goldenName))
+		Expect(strings.Count(text, "| `cnpg_otel_exports_total` |")).To(Equal(1))
+		Expect(strings.Index(text, "## Plugin")).To(BeNumerically("<", strings.Index(text, "## Export")))
+		Expect(strings.Index(text, "## Export")).To(BeNumerically("<", strings.Index(text, "| `cnpg_otel_exports_total` |")))
+	})
+
 	It("gives the self-measuring rows CloudNativePG's descriptions", func() {
 		help := map[string]string{}
 		for _, m := range selfmetrics.ByComponent(selfmetrics.ComponentEngine) {
 			help[m.Name] = m.Description
 		}
-		// pg_collector.go:112-129,136-141 at v1.30.1.
+		// pg_collector.go:112-129,136-141 at v1.30.2.
 		Expect(help).To(HaveKeyWithValue("cnpg_collector_collections_total", "Total number of times PostgreSQL was accessed for metrics."))
 		Expect(help).To(HaveKeyWithValue("cnpg_collector_collection_errors_total", "Total errors occurred accessing PostgreSQL for metrics."))
 		Expect(help).To(HaveKeyWithValue("cnpg_collector_last_collection_error", "1 if the last collection ended with error, 0 otherwise."))

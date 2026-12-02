@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel/attribute"
@@ -51,7 +50,7 @@ const (
 	// factsQuery names the facts round in errorLog.
 	factsQuery = "facts"
 
-	// upMetric and upDescription are CloudNativePG v1.30.1's (pg_collector.go:130-135), which sets no unit.
+	// upMetric and upDescription are CloudNativePG v1.30.2's (pg_collector.go:130-135), which sets no unit.
 	upMetric      = "cnpg_collector_up"
 	upDescription = "1 if PostgreSQL is up, 0 otherwise."
 )
@@ -129,13 +128,12 @@ type engine struct {
 	plan   *replanner
 	errs   errorLog
 
-	up      atomic.Int64                   // 1 or 0 after the last facts round, -1 before the first
-	cluster atomic.Pointer[string]         // the cluster label of upMetric; nil before a valid configuration
-	server  atomic.Pointer[semver.Version] // from the last successful facts round
-	facts   atomic.Pointer[builtin.Facts]  // from the newest facts round; nil after a failed one
-	files   atomic.Pointer[[]string]       // what the watch covers besides the settings
-	changed chan struct{}                  // the watch saw a change
-	early   chan struct{}                  // a run lost its connection
+	up      atomic.Int64                  // 1 or 0 after the last facts round, -1 before the first
+	cluster atomic.Pointer[string]        // the cluster label of upMetric; nil before a valid configuration
+	facts   atomic.Pointer[builtin.Facts] // from the newest facts round; nil after a failed one
+	files   atomic.Pointer[[]string]      // what the watch covers besides the settings
+	changed chan struct{}                 // the watch saw a change
+	early   chan struct{}                 // a run lost its connection
 
 	mu      sync.Mutex // guards runner and refused, which only the control goroutine writes
 	runner  *runner
@@ -245,7 +243,15 @@ func (e *engine) run(ctx context.Context) {
 	}()
 	defer e.shutdown(ctx, stopSched, schedDone, watchDone)
 
-	safe.Call(plain, "reload", func() { e.onChange(ctx) })
+	// A reload that panics counts an error, clears the digest and runs again a debounce later on the same input.
+	reload := func() {
+		if safe.Call(plain, "reload", func() { e.onChange(ctx) }) {
+			e.stats.ConfigLoad(e.cfg.Name(), selfmetrics.OutcomeError, 0)
+			e.plan.digest = ""
+			e.notify()
+		}
+	}
+	reload()
 	var debounce clock.Timer // armed by the first change of a burst
 	defer stopTimer(&debounce)
 	for {
@@ -258,7 +264,7 @@ func (e *engine) run(ctx context.Context) {
 			}
 		case <-timerC(debounce):
 			debounce = nil
-			safe.Call(plain, "reload", func() { e.onChange(ctx) })
+			reload()
 		case <-timerC(e.factsTimer):
 			e.onFactsTimer(ctx)
 		case <-e.early:
@@ -372,6 +378,9 @@ func (e *engine) onChange(ctx context.Context) {
 	}
 }
 
+// newExporter builds the exporter apply hands to the export loop.
+var newExporter = export.NewExporter
+
 // apply sets up next in place of prev, which is nil the first time: it builds the exporter when its
 // settings, its files or the resource changed, swaps the pool when the connection settings, the limits
 // or the planning cycle changed, and hands the exporter to a new export loop. On error nothing has changed.
@@ -382,9 +391,15 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	var exp *export.Exporter
 	if resourceChanged || prev.settings.Exporter != s.Exporter || prev.exporterDigest != next.exporterDigest {
 		var err error
-		if exp, err = export.NewExporter(ctx, s.Exporter, e.cfg.ReadFile); err != nil {
+		if exp, err = newExporter(ctx, s.Exporter, e.cfg.ReadFile); err != nil {
 			return fmt.Errorf("create the exporter: %w", err)
 		}
+		// exp is still set only when a panic stops apply before the export loop takes it.
+		defer func() {
+			if exp != nil {
+				shutdownExporter(ctx, exp)
+			}
+		}()
 	}
 
 	// Nothing below fails.
@@ -397,12 +412,22 @@ func (e *engine) apply(ctx context.Context, prev, next *configuration) error {
 	}
 	if exp != nil {
 		e.startLoop(ctx, export.Resource(s, e.getenv, e.instance), exp, s.Exporter)
+		exp = nil
 	}
 	if newPool {
 		e.factsFailures = 0
 		e.setFactsTimer(0)
 	}
 	return nil
+}
+
+// shutdownExporter shuts exp down within shutdownTimeout and logs a failure.
+func shutdownExporter(ctx context.Context, exp *export.Exporter) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := exp.Shutdown(sctx); err != nil {
+		log.FromContext(ctx).Error(err, "shut down exporter", "otel.component.type", exp.ComponentType())
+	}
 }
 
 // swapPool makes a pool and an executor for s the runner and closes the old pool: it hands out no more
@@ -416,7 +441,7 @@ func (e *engine) swapPool(ctx context.Context, s settings.Settings) {
 		spec:   newPoolSpec(s),
 		limits: s.Limits,
 		pool:   pool,
-		exec:   executor.New(pool, s.Limits, e.serverVersion, e.clk),
+		exec:   executor.New(pool, s.Limits, e.clk),
 	}
 	if old := e.setRunner(next); old != nil {
 		old.pool.Close()
@@ -457,7 +482,6 @@ func (e *engine) teardown() {
 	e.stopLoop()
 	e.cluster.Store(nil)
 	e.up.Store(-1)
-	e.server.Store(nil)
 	e.facts.Store(nil)
 	e.factsFailures = 0
 	e.factsFailing = false
@@ -480,8 +504,6 @@ func PostgresConfig(s settings.Settings) pg.Config {
 		ConnectTimeout: pg.DefaultConnectTimeout,
 	}
 }
-
-func (e *engine) serverVersion() *semver.Version { return e.server.Load() }
 
 // startLoop replaces the export loop with one that exports through exp; the old loop shuts its exporter down.
 func (e *engine) startLoop(ctx context.Context, res *resource.Resource, exp *export.Exporter, s settings.Exporter) {
@@ -524,7 +546,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 	}
 	job := res.Job
 	logger := log.FromContext(ctx).GetLogger()
-	e.plan.whilePlanned(job, func() {
+	e.plan.whilePlanned(job, func(sensitive bool) {
 		key := snapshot.Key{Query: job.Query, Database: job.Database}
 		for reason, n := range res.Dropped {
 			if n > 0 {
@@ -546,7 +568,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 			default:
 				outcome = selfmetrics.OutcomeError
 				e.store.Fail(key)
-				e.errs.Failed(logger, job.Query, job.Database, outcome, fmt.Errorf("store the result: %w", err))
+				e.errs.Failed(logger, job.Query, job.Database, outcome, fmt.Errorf("store the result: %w", err), sensitive)
 			}
 		case selfmetrics.OutcomeCapped:
 			e.store.Fail(key)
@@ -561,12 +583,12 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 				e.requestFacts()
 			case errors.Is(res.Err, pg.ErrNoSlot):
 				e.store.Fail(key)
-				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err)
+				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err, sensitive)
 			}
 		case selfmetrics.OutcomeError, selfmetrics.OutcomeTimeout, selfmetrics.OutcomeDenied:
 			e.store.Fail(key)
 			if res.Err != nil {
-				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err)
+				e.errs.Failed(logger, job.Query, job.Database, outcome, res.Err, sensitive)
 			}
 		}
 		if res.ConnectionLost {
@@ -579,7 +601,7 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 
 // skipped is the scheduler's SkipFunc. It only counts: the slow run it follows has just stored its result.
 func (e *engine) skipped(job planner.Job, missed int) {
-	e.plan.whilePlanned(job, func() {
+	e.plan.whilePlanned(job, func(bool) {
 		now := e.clk.Now()
 		for range missed {
 			e.stats.QueryRun(job.Query, job.Database, selfmetrics.OutcomeSkipped, 0, now)
@@ -708,8 +730,6 @@ func (e *engine) gatherRound(ctx context.Context, timed bool) {
 	e.setUp(true)
 	e.stats.SetChecks(facts.Checks)
 	e.logChecks(logger, facts.ChecksErr)
-	v := facts.Version
-	e.server.Store(&v)
 	e.plan.setFacts(ctx, facts)
 	failed = false
 }
@@ -735,7 +755,7 @@ func (e *engine) refuse(ctx context.Context, cur *configuration, checks map[stri
 	e.factsFailures = 0
 	e.setFactsTimer(s.PlanInterval)
 	err := fmt.Errorf("%w: %s; no query runs until the role is not a superuser", planner.ErrSuperuser, s.Postgres.User)
-	e.errs.Failed(logger, factsQuery, s.Postgres.Database, selfmetrics.OutcomeDenied, err)
+	e.errs.Failed(logger, factsQuery, s.Postgres.Database, selfmetrics.OutcomeDenied, err, false)
 }
 
 // logChecks logs unreadable live checks when their error appears or changes, and once when they are readable again.

@@ -9,11 +9,11 @@ import (
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
-// benchDefault defines one query of CNPG's v1.30.1 default monitoring ConfigMap.
+// benchDefault defines one query of CNPG's v1.30.2 default monitoring ConfigMap.
 func benchDefault(b *testing.B, key string) queries.Definition {
 	b.Helper()
 
-	data := fixture.Read(b, "testdata", "default-monitoring-v1.30.1.yaml")
+	data := fixture.Read(b, "testdata", "default-monitoring-v1.30.2.yaml")
 	var cm struct {
 		Data map[string]string `yaml:"data"`
 	}
@@ -94,7 +94,7 @@ func BenchmarkRowSamples(b *testing.B) {
 
 			var samples int
 			for b.Loop() {
-				got, _ := c.def.RowSamples(c.columns, c.values, nil, 0)
+				got, _ := c.def.RowSamples(c.columns, c.values, 0)
 				samples = len(got)
 			}
 			b.ReportMetric(float64(samples), "samples/op")

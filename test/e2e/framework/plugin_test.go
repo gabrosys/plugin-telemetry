@@ -88,6 +88,12 @@ var _ = Describe("PasswordCluster", func() {
 	It("adds no pg_ident line", func() {
 		Expect(cluster.Spec.PostgresConfiguration.PgIdent).To(BeEmpty())
 	})
+
+	It("grants pg_monitor CONNECT on app and postgres at bootstrap", func() {
+		Expect(cluster.Spec.Bootstrap).To(Equal(&apiv1.BootstrapConfiguration{InitDB: &apiv1.BootstrapInitDB{
+			PostInitApplicationSQL: []string{"GRANT CONNECT ON DATABASE app, postgres TO pg_monitor"},
+		}}))
+	})
 })
 
 var _ = Describe("WithExporter", func() {

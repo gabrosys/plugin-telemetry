@@ -54,6 +54,8 @@ var errNoFiles = errors.New("the plugin's metrics exporter reads no files")
 type PluginMetrics struct {
 	reader *sdkmetric.ManualReader
 	mp     *sdkmetric.MeterProvider
+	// stats holds the export metrics the export loop records.
+	stats *selfmetrics.Stats
 	// The instruments are set once by NewPluginMetrics.
 	hookCalls  metric.Int64Counter
 	duration   metric.Float64Histogram
@@ -62,12 +64,16 @@ type PluginMetrics struct {
 	initErr error
 }
 
-// NewPluginMetrics returns the plugin's self-metrics with their instruments registered on a
-// MeterProvider that only Run reads.
+// NewPluginMetrics returns the plugin's self-metrics and export metrics with their instruments
+// registered on a MeterProvider that only Run reads.
 func NewPluginMetrics() *PluginMetrics {
-	m := &PluginMetrics{reader: sdkmetric.NewManualReader()}
+	m := &PluginMetrics{reader: sdkmetric.NewManualReader(), stats: selfmetrics.NewStats()}
 	m.mp = selfmetrics.NewMeterProvider(m.reader)
-	m.initErr = m.register(m.mp.Meter(export.ScopeName, metric.WithInstrumentationVersion(version.Version)))
+	meter := m.mp.Meter(export.ScopeName, metric.WithInstrumentationVersion(version.Version))
+	m.initErr = m.register(meter)
+	if err := selfmetrics.RegisterExport(meter, m.stats); err != nil {
+		m.initErr = errors.Join(m.initErr, fmt.Errorf("register export metrics: %w", err))
+	}
 
 	return m
 }
@@ -188,7 +194,7 @@ func (m *PluginMetrics) Run(ctx context.Context, s settings.Exporter) error {
 	if err != nil {
 		log.FromContext(ctx).Info("naming the instance unknown", "error", err.Error())
 	}
-	loop := export.NewLoop(m.reader, pluginResource(os.Getenv, instance), clock.RealClock{}, rnd, selfmetrics.NewStats(), exp, s.Interval, s.MaxPointsPerRequest)
+	loop := export.NewLoop(m.reader, pluginResource(os.Getenv, instance), clock.RealClock{}, rnd, m.stats, exp, s.Interval, s.MaxPointsPerRequest)
 
 	runErr := loop.Run(ctx)
 	if err := m.mp.Shutdown(context.WithoutCancel(ctx)); err != nil {

@@ -40,7 +40,7 @@ The tolerance exists because a row can become visible after a run has read its w
 
 ## Duplicates
 
-Consecutive windows overlap by `tolerance`, so a row in the overlap is read twice. For each query and database the sidecar keeps the hashes of the rows it read whose event time falls in `[upper − tolerance, upper)` of the last successful run, and skips a row whose hash it holds. A row's hash covers every column name and value. Two rows with the same values in every column therefore count as one event. The set holds at most `maxRowsPerRun` hashes, because it holds only rows of one run. The set is lost with the window state, so a first run can send again the rows that the previous process sent in its last overlap.
+Consecutive windows overlap by `tolerance`, so a row in the overlap is read twice. For each query and database the sidecar keeps the hashes of the rows it read whose event time falls in `[upper − tolerance, upper)` of the last successful run, and skips a row whose hash it holds. A row's hash covers every column name and value. Two rows with the same values in every column therefore count as one event. The set holds at most `maxRowsPerRun` hashes, because it holds only rows of one run. All sets together hold at most `maxOverlapHashes`; a run that would pass it keeps no hashes for its overlap, so those rows can be sent again by the next run, and counts them in `cnpg_otel_event_overlap_unkept_total`. A hash is 64 bits from Go's `hash/maphash`, seeded per process, so a run of `maxRowsPerRun` rows against a full set of 10000 hashes drops a distinct row as a duplicate with a chance of about 5 in 10^12 (10^8 pairs over 2^64). The sets are lost with the window state, so a first run can send again the rows that the previous process sent in its last overlap.
 
 ## Bounds
 
@@ -50,10 +50,11 @@ Consecutive windows overlap by `tolerance`, so a row in the overlap is read twic
 | `maxBytesPerRun` | 1 MiB | 64 KiB to 16 MiB | The same, on the sum of the record sizes |
 | `maxRecordBytes` | 64 KiB | 1 KiB to `maxBytesPerRun` | A larger record is dropped and counted as `too_large` |
 | `maxQueuedBytes` | 4 MiB | 64 KiB to 64 MiB | A run whose records don't fit in the queue is dropped whole and counted as `queue_full` |
+| `maxOverlapHashes` | 50000 | 0 to 1000000 | The hashes all overlap sets hold together ([Duplicates](#duplicates)) |
 
 A record's size is the length of its body's JSON encoding. A capped run still advances `lower` to its `upper`. Cost: a window over a cap, for example after a long outage, loses its rows past the cap, in the order the query returned them. A capped run that kept `lower` would read the same window, and hit the same cap, on every run.
 
-A run buffers its records and puts them in the queue only once its transaction has committed, so a run that fails halfway sends nothing and leaves its window for the next run. The memory that events hold is at most `maxQueuedBytes` plus `maxBytesPerRun` for each run in flight, and at most `maxConnections` runs are in flight.
+A run buffers its records and puts them in the queue only once its transaction has committed, so a run that fails halfway sends nothing and leaves its window for the next run. The memory that events hold is at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the `maxOverlapHashes` hashes; at most `maxConnections` runs are in flight.
 
 A row is dropped and counted when it can't become a record:
 
@@ -88,10 +89,11 @@ The body keeps each value's type:
 | `float4`, `float8` | Double |
 | `numeric` | String, so no digit is lost |
 | `text`, `varchar`, `name`, `char`, `uuid`, `inet`, `cidr`, `interval` and every other type | String, in PostgreSQL's text form |
-| `timestamp`, `timestamptz`, `date` | String, RFC 3339 |
-| `json`, `jsonb` | Map, list or scalar, as parsed |
+| `timestamptz` | String, RFC 3339 in UTC |
+| `timestamp`, `date` | String, in PostgreSQL's text form, because neither has an offset |
+| `json`, `jsonb` | Map, list or scalar, as parsed. A number that is an integer and fits 64 bits is an integer, any other number a double |
 | `bytea` | Bytes |
-| Arrays | List of the element values |
+| One-dimensional arrays | List of the element values. Arrays of more dimensions are strings, in PostgreSQL's text form |
 
 ## Export
 
@@ -110,7 +112,7 @@ The body keeps each value's type:
 | `envFrom` | `OTEL_EXPORTER_OTLP_LOGS_*` wins over the generic `OTEL_EXPORTER_OTLP_*` key for the events exporter, under the rules of [configuration.md](configuration.md#otel_-keys-from-envfrom). `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is used as is. `OTEL_EXPORTER_OTLP_METRICS_*` keys don't apply to events |
 | Settings file (`--config`) | An `events` block: `sources`, files that each hold an `EventQuerySet`'s `spec.queries`; `endpoint`, the full logs URL; `exportInterval`, `maxRecordsPerRequest` and `limits` |
 
-Event query sets load, reload and report their outcomes like `MetricQuerySet` objects: a virtual source named `eventqueryset/<name>`, the outcomes `ok`, `missing`, `invalid` and `denied`, and the last good version kept ([configuration.md](configuration.md#sources)). The identity controller grants the sidecar get, list and watch on each listed set by name, as it does for query sets. The Pod patch doesn't change, so adding, editing or removing event queries rolls no instance.
+Event query sets load, reload and report their outcomes like `MetricQuerySet` objects: a virtual source named `eventqueryset/<name>`, the outcomes `ok`, `missing`, `invalid` and `denied`, and the last good version kept ([configuration.md](configuration.md#sources)). The identity controller grants the sidecar get, list and watch on each listed set by name, as it does for query sets. The Pod patch doesn't change, so adding, editing or removing event queries rolls no instance. The `validate`, `print-config` and `test` commands ([configuration.md](configuration.md#inspection-commands)) cover event queries; `test` runs each one once, as a first run, and prints its records.
 
 ## Self-metrics
 
@@ -119,8 +121,9 @@ Event query sets load, reload and report their outcomes like `MetricQuerySet` ob
 | `cnpg_otel_event_runs_total` | query, database, outcome | Runs, with the outcomes of metric query runs |
 | `cnpg_otel_event_last_success_timestamp_seconds` | query, database | Time of the last successful run |
 | `cnpg_otel_event_records_total` | query, database | Records put in the queue |
-| `cnpg_otel_event_records_dropped_total` | query, database, reason | Rows and records dropped: the row reasons above, `capped`, `queue_full`, and `export` for records an export dropped |
+| `cnpg_otel_event_records_dropped_total` | query, database, reason | Rows and records dropped: the row reasons above, `queue_full`, and `export` for records an export dropped. A capped run shows as outcome `capped` of the runs, because its statement is cancelled before the rows past the cap are counted |
 | `cnpg_otel_event_queue_bytes` | | Bytes in the queue |
+| `cnpg_otel_event_overlap_unkept_total` | query, database | Overlap rows whose hash wasn't kept because the sets were full |
 | `otel.sdk.exporter.log.exported` | `error.type` when failed | Records the collector accepted or rejected, after the `otel.sdk.exporter.*` conventions |
 | `cnpg_otel_last_event_export_success_timestamp_seconds` | | Heartbeat: the last export with at least one accepted record |
 

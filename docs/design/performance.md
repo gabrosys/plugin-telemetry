@@ -25,7 +25,7 @@ The plugin container requests 10m CPU and 64Mi memory and is limited to 128Mi me
 - series, by the per-query cap;
 - snapshot size, by `maxSeriesTotal`;
 - export size, by the maximum batch size;
-- event memory, by `maxQueuedBytes` plus `maxBytesPerRun` per run in flight ([events.md](events.md#bounds)).
+- event memory, by `maxQueuedBytes`, `maxBytesPerRun` per run in flight and `maxOverlapHashes` ([events.md](events.md#bounds)).
 
 ## Scale
 

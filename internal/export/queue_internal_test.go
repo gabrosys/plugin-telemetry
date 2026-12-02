@@ -43,4 +43,29 @@ var _ = Describe("The event queue's backing array", Serial, func() {
 		Expect(int(heapAlloc() - before)).To(BeNumerically("<=", 5000*slot+64<<10))
 		runtime.KeepAlive(q)
 	})
+
+	It("counts its unused slots in its bytes and refuses a record they push over the cap", func() {
+		const slot = int(unsafe.Sizeof(EventRecord{}))
+		records := func(n, size int) []EventRecord {
+			recs := make([]EventRecord, n)
+			for i := range recs {
+				recs[i].Size = size
+			}
+			return recs
+		}
+		q := NewEventQueue(10000*slot, selfmetrics.NewStats())
+		before := heapAlloc()
+		Expect(q.Enqueue(records(8000, slot))).To(BeTrue())
+		// The array grows to 10000 slots: 9000 queued and 1000 spare.
+		Expect(q.Enqueue(records(1000, slot))).To(BeTrue())
+		q.remove(1000)
+		Expect(q.head()).To(HaveLen(8000))
+		Expect(q.held()).To(Equal(10000 * slot))
+		Expect(int(heapAlloc() - before)).To(BeNumerically("<=", q.held()+64<<10))
+
+		Expect(q.Enqueue(records(1, slot))).To(BeTrue())
+		Expect(q.Enqueue(records(1, 2*slot))).To(BeFalse())
+		Expect(q.held()).To(BeNumerically("<=", 10000*slot))
+		runtime.KeepAlive(q)
+	})
 })

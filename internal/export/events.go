@@ -3,6 +3,7 @@ package export
 import (
 	"context"
 	"sync"
+	"unsafe"
 
 	"go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -91,7 +92,7 @@ func NewEventPipeline(res *resource.Resource) *EventPipeline {
 // Logger returns the Logger of the event records. Emit keeps a record only in the RunBuffer of its context.
 func (p *EventPipeline) Logger() log.Logger { return p.logger }
 
-// EventQueue holds the records waiting for export, at most maxBytes of record sizes.
+// EventQueue holds the records waiting for export, at most maxBytes of record sizes and unused slots.
 type EventQueue struct {
 	mu       sync.Mutex // guards recs, sent, bytes and maxBytes
 	recs     []EventRecord
@@ -117,7 +118,12 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.bytes+n > q.maxBytes {
+	// The unused slots the array has after the append, which realloc leaves as max(len(recs), queued/4) − len(recs).
+	unused := cap(q.recs) - len(q.recs) + q.sent - len(recs)
+	if len(q.recs)+len(recs) > cap(q.recs) {
+		unused = max(len(recs), (len(q.recs)-q.sent)/4) - len(recs)
+	}
+	if q.bytes+n+unused*slotSize > q.maxBytes {
 		return false
 	}
 	if len(q.recs)+len(recs) > cap(q.recs) {
@@ -125,7 +131,7 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	}
 	q.recs = append(q.recs, recs...)
 	q.bytes += n
-	q.stats.EventQueueBytes(q.bytes)
+	q.stats.EventQueueBytes(q.held())
 	return true
 }
 
@@ -137,12 +143,20 @@ func (q *EventQueue) SetMaxBytes(maxBytes int) {
 }
 
 // realloc moves the queued records to a new array with room for more and a quarter of spare slots, which
-// stay within the record cost of events.Size; the sent slots stay behind.
+// held counts; the sent slots stay behind.
 func (q *EventQueue) realloc(more int) {
 	queued := q.recs[q.sent:]
 	recs := make([]EventRecord, len(queued), len(queued)+max(more, len(queued)/4))
 	copy(recs, queued)
 	q.recs, q.sent = recs, 0
+}
+
+// slotSize is the memory of one slot of the queue's array.
+const slotSize = int(unsafe.Sizeof(EventRecord{}))
+
+// held is the bytes the queue holds: its records' sizes and its array's unused slots, sent or spare.
+func (q *EventQueue) held() int {
+	return q.bytes + (cap(q.recs)-len(q.recs)+q.sent)*slotSize
 }
 
 // head returns the records queued now, oldest first. A remove invalidates it.
@@ -171,5 +185,5 @@ func (q *EventQueue) remove(n int) {
 	case q.sent > len(q.recs)/2:
 		q.realloc(0)
 	}
-	q.stats.EventQueueBytes(q.bytes)
+	q.stats.EventQueueBytes(q.held())
 }

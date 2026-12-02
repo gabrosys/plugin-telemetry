@@ -1,6 +1,7 @@
 package events_test
 
 import (
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,4 +33,16 @@ var _ = Describe("Size", func() {
 		)
 		Expect(events.Size(body)).To(Equal(23 + events.RecordCost + 5*events.ValueCost))
 	})
+
+	DescribeTable("rounds text and bytes up like the allocator", func(n, allocated int) {
+		body := attribute.MapValue(attribute.String("s", strings.Repeat("x", n)))
+		// {"s":"…"} is 8 bytes besides the text.
+		Expect(events.Size(body)).To(Equal(n + 8 + events.RecordCost + events.ValueCost + allocated - n))
+	},
+		Entry("empty", 0, 0),
+		Entry("a size class", 4096, 4096),
+		Entry("past a size class", 4097, 4864),
+		Entry("past the largest size class", 32769, 40960),
+		Entry("a page", 40960, 40960),
+	)
 })

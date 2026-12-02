@@ -277,7 +277,8 @@ var _ = Describe("Event run", func() {
 		recs := r.queue.take()
 		Expect(recs).To(HaveLen(3))
 		for _, rec := range recs {
-			Expect(rec.Size).To(Equal(20000 + events.RecordCost + 2*events.ValueCost))
+			// The allocator rounds 19964 bytes up to 20480 and 20 up to 24.
+			Expect(rec.Size).To(Equal(20000 + events.RecordCost + 2*events.ValueCost + 516 + 4))
 		}
 	})
 

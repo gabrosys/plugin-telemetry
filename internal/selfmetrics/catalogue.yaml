@@ -91,7 +91,7 @@
   name: cnpg_otel_event_queue_bytes
   instrument: gauge
   unit: By
-  description: Event records waiting for export, as the sum of their sizes (each body's JSON length plus a fixed cost per record and per value).
+  description: Event records waiting for export, as the sum of their sizes (each body's JSON length plus the memory the record holds beyond it).
 - component: engine
   name: cnpg_otel_event_overlap_unkept_total
   instrument: counter

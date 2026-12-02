@@ -442,7 +442,7 @@ The sidecar reports these metrics with its other self-metrics ([events.md](desig
 | `queue_full` | The run's records don't fit in the queue, so the whole run is dropped | Check that exports work, then raise `limits.maxQueuedBytes` if needed |
 | `export` | An export failed with a permanent error | Read `otel.sdk.exporter.log.exported` and the sidecar's log. Records the collector rejected count only in `otel.sdk.exporter.log.exported{error.type="rejected"}` |
 
-A record's size counts its JSON body plus a fixed cost per record and per value, so the queue and run caps bound the memory events hold: at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the overlap hashes. Small rows cost more than their JSON, so fewer of them fit in the queue. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
+A record's size counts its JSON body plus the memory the record holds beyond it, so the queue and run caps bound the memory events hold: at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the overlap hashes. Small rows cost more than their JSON, so fewer of them fit in the queue. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
 
 ## 8. Troubleshooting
 

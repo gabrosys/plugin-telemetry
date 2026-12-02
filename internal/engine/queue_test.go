@@ -27,10 +27,18 @@ func intColumn(name string) column {
 	return column{name, pgtype.Int8OID, func(i int) string { return fmt.Sprint(i) }}
 }
 
-func tsColumn(name string) column {
+func tsColumn() column {
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	return column{name, pgtype.TimestamptzOID, func(i int) string {
+	return column{"ts", pgtype.TimestamptzOID, func(i int) string {
 		return start.Add(time.Duration(i) * time.Microsecond).Format("2006-01-02 15:04:05.999999Z07")
+	}}
+}
+
+// bytesColumn is a bytea column of size bytes, in PostgreSQL's hex text form.
+func bytesColumn(name string, size int) column {
+	return column{name, pgtype.ByteaOID, func(i int) string {
+		s := fmt.Sprintf("%08x", i)
+		return `\x` + s + strings.Repeat("ab", size-len(s)/2)
 	}}
 }
 
@@ -112,10 +120,14 @@ var _ = Describe("The event queue's memory", Serial, func() {
 		Expect(accounted).To(BeNumerically("<=", maxQueued))
 		Expect(growth).To(BeNumerically("<=", accounted))
 	},
-		Entry("2 small columns", []column{intColumn("id"), tsColumn("ts")}, 100),
+		Entry("2 small columns", []column{intColumn("id"), tsColumn()}, 100),
 		Entry("30 small columns", thirty, 100),
-		// 20400 bytes fill most of the 20480 bytes the allocator gives them.
-		Entry("1 large text column", []column{tsColumn("ts"), textColumn("body", 20400)}, 10),
-		Entry("nested jsonb", []column{tsColumn("ts"), nested}, 100),
+		Entry("text of 4097 bytes", []column{tsColumn(), textColumn("body", 4097)}, 10),
+		Entry("text of 20400 bytes", []column{tsColumn(), textColumn("body", 20400)}, 10),
+		Entry("text of 28673 bytes", []column{tsColumn(), textColumn("body", 28673)}, 10),
+		Entry("text of 32769 bytes", []column{tsColumn(), textColumn("body", 32769)}, 10),
+		Entry("text of 40000 bytes", []column{tsColumn(), textColumn("body", 40000)}, 10),
+		Entry("bytes of 32769 bytes", []column{tsColumn(), bytesColumn("body", 32769)}, 10),
+		Entry("nested jsonb", []column{tsColumn(), nested}, 100),
 	)
 })

@@ -1,12 +1,13 @@
 # Design
 
-This is the design of plugin-telemetry, a CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. It covers metrics only.
+This is the design of plugin-telemetry, a CNPG-I plugin and sidecar that push a Cluster's PostgreSQL metrics, and events read by query, to an OpenTelemetry Collector over OTLP. PostgreSQL's own log is out of its scope.
 
 Files:
 
 - [README.md](README.md): what the project is, targets, goals, non-goals, anti-goals, the constraints that shape the design, and the names.
 - [architecture.md](architecture.md): components, how a Cluster opts in, the CNPG-I surface, the sidecar's access to PostgreSQL and Kubernetes, the sidecar container.
 - [configuration.md](configuration.md): query sources, the `OTEL_*` keys, validation, hot reload and the inspection commands.
+- [events.md](events.md): event queries: the time window, duplicates, bounds, the record and its export.
 - [engine.md](engine.md): the metrics engine: field semantics, planning, scheduling, execution, snapshot, export, the built-in `cnpg_collector_*` metrics and the self-metrics.
 - [plugin.md](plugin.md): the plugin Deployment: gRPC and mTLS, hooks, cache, identity writes, upgrades, RBAC and availability.
 - [security.md](security.md): what each asset is protected by, the admission policies and the residual risks.
@@ -46,14 +47,15 @@ It is a proof of concept held to production standards: tests first, security fir
 4. Collection intervals per query and per group; a configurable export cadence.
 5. Push over OTLP, gRPC or HTTP, with TLS.
 6. Hot reload of query definitions and exporter settings, with no PostgreSQL Pod restart.
-7. The sidecar can read monitoring data and nothing else. PostgreSQL enforces a read-only monitoring role in both connection modes ([architecture.md](architecture.md#sidecar-access)), and in Kubernetes the sidecar cannot read the cluster's passwords or certificates.
+7. Event queries: each run reads the rows of a time window since the previous run and sends each row as an OTLP event, with bounded memory ([events.md](events.md)).
+8. The sidecar can read monitoring data and nothing else. PostgreSQL enforces a read-only monitoring role in both connection modes ([architecture.md](architecture.md#sidecar-access)), and in Kubernetes the sidecar cannot read the cluster's passwords or certificates.
 
 ## Non-goals
 
-- Logs and traces. Logs wait for CNPG 1.31.0, the first release with OTLP log export; [future.md](future.md) lists the constraints for that work and what is known about traces.
+- PostgreSQL's own log, and traces. That log waits for CNPG 1.31.0, the first release with OTLP log export; [future.md](future.md) lists the constraints for that work and what is known about traces.
 - Prometheus compatibility as a requirement. Metric names come from the query configuration, and how a Prometheus backend translates them is best effort.
 - PgBouncer and Pooler metrics.
-- Tracking executed queries. Metrics are per instance and per database. There is no label policy beyond the cardinality caps, so no deny-list stops query text from becoming a label.
+- Tracking executed queries. Metrics are per instance and per database. There is no label policy beyond the cardinality caps, so no deny-list stops query text from becoming a label, and an event query can send whatever its SQL selects.
 - Replacing or disabling CNPG's own exporter. Both can run side by side.
 - Testing on OpenShift. It is supported through the `password` connection mode, but CI and e2e run on kind only.
 - Alert rules. The runbook explains how to spot a quiet sidecar from the export heartbeat, in words, because alerting belongs to the user's backend. Cost: a reader translates that check into a query for their own backend. For readers without a collector, the runbook ships a minimal one, `docs/examples/collector.yaml`: an OTLP receiver, `memory_limiter` and a `debug` exporter.
@@ -66,7 +68,7 @@ These count as failures even if everything else works:
 - The sidecar can log in as the PostgreSQL superuser, or read the cluster's Secrets.
 - A ConfigMap that CNPG core loads fails to load in the plugin, or loads with a different meaning.
 - Editing query definitions restarts PostgreSQL Pods.
-- Memory or the number of series grows without bound.
+- Memory, the number of series or the event queue grows without bound.
 
 ## Constraints that shape the design
 

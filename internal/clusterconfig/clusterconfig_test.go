@@ -387,3 +387,105 @@ var _ = Describe("Build messages", func() {
 		Expect(errors.Is(err, settings.CheckEndpoint("ftp://c"))).To(BeTrue())
 	})
 })
+
+// withEvents makes in's exporter list the EventQuerySets "a" and "b".
+func withEvents(in clusterconfig.Inputs) clusterconfig.Inputs {
+	in.Exporter.Spec.Events.QuerySets = []string{"a", "b"}
+	return in
+}
+
+var _ = Describe("events", func() {
+	It("maps spec.events onto the settings", func() {
+		in := withEvents(newInputs())
+		ev := &in.Exporter.Spec.Events
+		ev.ExportInterval = dur(20 * time.Second)
+		ev.MaxRecordsPerRequest = ptr.To[int32](500)
+		ev.Limits = v1alpha1.EventLimits{
+			MaxRowsPerRun:    ptr.To[int32](11),
+			MaxBytesPerRun:   ptr.To[int32](70000),
+			MaxRecordBytes:   ptr.To[int32](2000),
+			MaxQueuedBytes:   ptr.To[int32](80000),
+			MaxOverlapHashes: ptr.To[int32](0),
+		}
+
+		Expect(mustBuild(in).Events).To(Equal(&settings.Events{
+			Sources:              []string{"eventqueryset/a", "eventqueryset/b"},
+			Endpoint:             "http://c:4318/v1/logs",
+			ExportInterval:       20 * time.Second,
+			MaxRecordsPerRequest: 500,
+			Limits: settings.EventLimits{
+				MaxRowsPerRun: 11, MaxBytesPerRun: 70000, MaxRecordBytes: 2000, MaxQueuedBytes: 80000, MaxOverlapHashes: 0,
+			},
+			Protocol:    "http/protobuf",
+			Compression: "gzip",
+			Timeout:     10 * time.Second,
+		}))
+	})
+
+	It("applies the defaults and the default timeout of half exportInterval", func() {
+		e := mustBuild(withEvents(newInputs())).Events
+		Expect(e.ExportInterval).To(Equal(10 * time.Second))
+		Expect(e.MaxRecordsPerRequest).To(Equal(1000))
+		Expect(e.Limits).To(Equal(settings.DefaultEvents().Limits))
+		Expect(e.Timeout).To(Equal(5 * time.Second))
+	})
+
+	It("has no events while spec.events lists no query set", func() {
+		in := newInputs()
+		in.Exporter.Spec.Events.ExportInterval = dur(20 * time.Second)
+		Expect(mustBuild(in).Events).To(BeNil())
+	})
+
+	It("appends /v1/logs to the base URL over http/protobuf and keeps it over grpc", func() {
+		in := withEvents(newInputs())
+		in.Exporter.Spec.Exporter.Endpoint = "https://c:4318"
+		Expect(mustBuild(in).Events.Endpoint).To(Equal("https://c:4318/v1/logs"))
+
+		in.Exporter.Spec.Exporter.Protocol = "grpc"
+		in.Exporter.Spec.Exporter.Endpoint = "https://c:4317"
+		e := mustBuild(in).Events
+		Expect(e.Endpoint).To(Equal("https://c:4317"))
+		Expect(e.Protocol).To(Equal("grpc"))
+	})
+
+	It("takes the exporter's compression, headers and explicit timeout", func() {
+		in := withEvents(newInputs())
+		in.Exporter.Spec.Exporter.Compression = "none"
+		in.Exporter.Spec.Exporter.Headers = &v1alpha1.KeySelector{Name: "hdr", Key: "h"}
+		in.Exporter.Spec.Exporter.Timeout = dur(4 * time.Second)
+		e := mustBuild(in).Events
+		Expect(e.Compression).To(Equal("none"))
+		Expect(e.HeadersFile).To(Equal("secret/hdr/h"))
+		Expect(e.Timeout).To(Equal(4 * time.Second))
+	})
+
+	DescribeTable("names spec.events fields in a violation",
+		func(edit func(*v1alpha1.EventsSpec), field, settingsPath string) {
+			in := withEvents(newInputs())
+			edit(&in.Exporter.Spec.Events)
+
+			_, _, err := clusterconfig.Build(in)
+			Expect(err).To(MatchError(ContainSubstring(field)))
+			Expect(err.Error()).NotTo(MatchRegexp(`(^|: |\n|\()` + regexp.QuoteMeta(settingsPath)))
+		},
+		Entry("limits.maxRowsPerRun", func(e *v1alpha1.EventsSpec) { e.Limits.MaxRowsPerRun = ptr.To[int32](0) },
+			"spec.events.limits.maxRowsPerRun: must be from 1 to 100000, got 0", "events.limits"),
+		Entry("limits.maxRecordBytes", func(e *v1alpha1.EventsSpec) { e.Limits.MaxRecordBytes = ptr.To[int32](1048577) },
+			"spec.events.limits.maxRecordBytes: must be from 1024 to 1048576, got 1048577", "events.limits"),
+		Entry("exportInterval", func(e *v1alpha1.EventsSpec) { e.ExportInterval = dur(0) },
+			"spec.events.exportInterval: must be at least 1s", "events.exportInterval"),
+		Entry("maxRecordsPerRequest", func(e *v1alpha1.EventsSpec) { e.MaxRecordsPerRequest = ptr.To[int32](0) },
+			"spec.events.maxRecordsPerRequest: must be from 1 to 10000", "events.maxRecordsPerRequest"),
+		Entry("querySets", func(e *v1alpha1.EventsSpec) {
+			e.QuerySets = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q"}
+		}, "spec.events.querySets: must list at most 16", "events.sources"),
+	)
+
+	It("names spec.exporter.timeout for a timeout above half exportInterval", func() {
+		in := withEvents(newInputs())
+		in.Exporter.Spec.Exporter.Timeout = dur(6 * time.Second)
+		_, _, err := clusterconfig.Build(in)
+		Expect(err).To(MatchError(ContainSubstring(
+			"spec.exporter.timeout: for events, must be above 0 and at most half of the export interval (5s), got 6s")))
+	})
+})

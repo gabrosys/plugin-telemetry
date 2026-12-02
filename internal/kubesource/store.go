@@ -13,7 +13,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 )
 
-// kind is a watched resource; the ConfigMap, Secret and MetricQuerySet values are also the prefixes of their virtual files.
+// kind is a watched resource; the ConfigMap, Secret and query set values are also the prefixes of their virtual files.
 type kind string
 
 const (
@@ -22,6 +22,7 @@ const (
 	kindConfigMap kind = "configmap"
 	kindSecret    kind = "secret"
 	kindQuerySet  kind = "metricqueryset"
+	kindEventSet  kind = "eventqueryset"
 )
 
 var resources = map[kind]schema.GroupVersionResource{
@@ -30,6 +31,7 @@ var resources = map[kind]schema.GroupVersionResource{
 	kindConfigMap: {Version: "v1", Resource: "configmaps"},
 	kindSecret:    {Version: "v1", Resource: "secrets"},
 	kindQuerySet:  {Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Resource: "metricquerysets"},
+	kindEventSet:  {Group: v1alpha1.GroupVersion.Group, Version: v1alpha1.GroupVersion.Version, Resource: "eventquerysets"},
 }
 
 type key struct {
@@ -59,7 +61,7 @@ func virtualFile(name string) (key, string, bool) {
 			return key{}, "", false
 		}
 		return key{kind: k, name: object}, dataKey, true
-	case kindQuerySet:
+	case kindQuerySet, kindEventSet:
 		if rest == "" {
 			return key{}, "", false
 		}
@@ -76,17 +78,17 @@ func content(k key, dataKey string, obj *unstructured.Unstructured) ([]byte, err
 	if obj == nil {
 		return nil, fmt.Errorf("%s %q: %w", k.kind, k.name, fs.ErrNotExist)
 	}
-	if k.kind == kindQuerySet {
+	if k.kind == kindQuerySet || k.kind == kindEventSet {
 		queries, found, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", "queries")
 		if err != nil {
-			return nil, fmt.Errorf("metricqueryset %q: read spec.queries: %w", k.name, err)
+			return nil, fmt.Errorf("%s %q: read spec.queries: %w", k.kind, k.name, err)
 		}
 		if !found {
-			return nil, fmt.Errorf("metricqueryset %q has no spec.queries: %w", k.name, fs.ErrNotExist)
+			return nil, fmt.Errorf("%s %q has no spec.queries: %w", k.kind, k.name, fs.ErrNotExist)
 		}
 		b, err := json.Marshal(queries)
 		if err != nil {
-			return nil, fmt.Errorf("metricqueryset %q: encode spec.queries: %w", k.name, err)
+			return nil, fmt.Errorf("%s %q: encode spec.queries: %w", k.kind, k.name, err)
 		}
 		return b, nil
 	}

@@ -40,6 +40,7 @@ type Settings struct {
 	Sources            []string          `yaml:"sources"`
 	Exporter           Exporter          `yaml:"exporter"`
 	ResourceAttributes map[string]string `yaml:"resourceAttributes"`
+	Events             *Events           `yaml:"events"` // nil: no event queries and no events exporter
 }
 
 // Postgres describes how to reach the instance.
@@ -94,6 +95,31 @@ type Exporter struct {
 	MaxPointsPerRequest int           `yaml:"maxPointsPerRequest"`
 }
 
+// Events configures the event queries and their export.
+type Events struct {
+	Sources              []string      `yaml:"sources"`  // files that each hold an EventQuerySet's spec.queries
+	Endpoint             string        `yaml:"endpoint"` // full logs URL
+	ExportInterval       time.Duration `yaml:"exportInterval"`
+	MaxRecordsPerRequest int           `yaml:"maxRecordsPerRequest"`
+	Limits               EventLimits   `yaml:"limits"`
+
+	// The events exporter's own connection settings: the exporter's, or in Kubernetes the
+	// OTEL_EXPORTER_OTLP_LOGS_* keys; a settings file can't set them.
+	Protocol    string        `yaml:"-"`
+	Compression string        `yaml:"-"`
+	Timeout     time.Duration `yaml:"-"` // per attempt, at most ExportInterval/2
+	HeadersFile string        `yaml:"-"`
+}
+
+// EventLimits bounds the rows and bytes the event queries hold.
+type EventLimits struct {
+	MaxRowsPerRun    int `yaml:"maxRowsPerRun"`
+	MaxBytesPerRun   int `yaml:"maxBytesPerRun"`
+	MaxRecordBytes   int `yaml:"maxRecordBytes"`
+	MaxQueuedBytes   int `yaml:"maxQueuedBytes"`
+	MaxOverlapHashes int `yaml:"maxOverlapHashes"`
+}
+
 // TLS configures the exporter connection.
 type TLS struct {
 	CAFile     string `yaml:"caFile"` // added to the system roots
@@ -127,6 +153,7 @@ func (s Settings) Validate() error {
 	errs = append(errs, s.validateLimits()...)
 	errs = append(errs, s.validateExclude()...)
 	errs = append(errs, s.validateExporter()...)
+	errs = append(errs, s.validateEvents()...)
 
 	return errors.Join(errs...)
 }
@@ -253,6 +280,51 @@ func (s Settings) validateExporter() []error {
 		errs = append(errs, fmt.Errorf("exporter.endpoint: %w, got %q", err, RedactEndpoint(e.Endpoint)))
 	case e.tlsConfigured() && plaintext(e.Endpoint):
 		errs = append(errs, errors.New("exporter.tls: cannot be set with an http:// endpoint"))
+	}
+	return errs
+}
+
+// maxEventSources is the most EventQuerySets an exporter lists.
+const maxEventSources = 16
+
+func (s Settings) validateEvents() []error {
+	e := s.Events
+	if e == nil {
+		return nil
+	}
+	var errs []error
+	if len(e.Sources) > maxEventSources {
+		errs = append(errs, fmt.Errorf("events.sources: must list at most %d, got %d", maxEventSources, len(e.Sources)))
+	}
+	if e.ExportInterval < minInterval {
+		errs = append(errs, fmt.Errorf("events.exportInterval: must be at least %s, got %s", minInterval, e.ExportInterval))
+	}
+	if err := CheckExporterTimeout(e.Timeout, e.ExportInterval); err != nil {
+		errs = append(errs, fmt.Errorf("exporter.timeout: for events, %w, got %s", err, e.Timeout))
+	}
+	l := e.Limits
+	for _, c := range []struct {
+		name      string
+		v, lo, hi int
+	}{
+		{"maxRecordsPerRequest", e.MaxRecordsPerRequest, 1, 10000},
+		{"limits.maxRowsPerRun", l.MaxRowsPerRun, 1, 100000},
+		{"limits.maxBytesPerRun", l.MaxBytesPerRun, 64 << 10, 16 << 20},
+		{"limits.maxRecordBytes", l.MaxRecordBytes, 1 << 10, max(1<<10, l.MaxBytesPerRun)},
+		{"limits.maxQueuedBytes", l.MaxQueuedBytes, 64 << 10, 64 << 20},
+		{"limits.maxOverlapHashes", l.MaxOverlapHashes, 0, 1000000},
+	} {
+		if c.v < c.lo || c.v > c.hi {
+			errs = append(errs, fmt.Errorf("events.%s: must be from %d to %d, got %d", c.name, c.lo, c.hi, c.v))
+		}
+	}
+	switch err := CheckEndpoint(e.Endpoint); {
+	case e.Endpoint == "":
+		errs = append(errs, errors.New("events.endpoint: must not be empty"))
+	case err != nil:
+		errs = append(errs, fmt.Errorf("events.endpoint: %w, got %q", err, RedactEndpoint(e.Endpoint)))
+	case s.Exporter.tlsConfigured() && plaintext(e.Endpoint):
+		errs = append(errs, errors.New("events.endpoint: must be https:// when TLS is set"))
 	}
 	return errs
 }

@@ -78,3 +78,13 @@ func querySet(name string, queries map[string]any) *unstructured.Unstructured {
 	return object("telemetry.gabrosys.github.io/v1alpha1", "MetricQuerySet", name,
 		map[string]any{"spec": map[string]any{"queries": queries}})
 }
+
+func eventQuerySet(name string, queries map[string]any) *unstructured.Unstructured {
+	return object("telemetry.gabrosys.github.io/v1alpha1", "EventQuerySet", name,
+		map[string]any{"spec": map[string]any{"queries": queries}})
+}
+
+// eventQuery is a valid event query definition with the given SQL.
+func eventQuery(sql string) map[string]any {
+	return map[string]any{"query": sql, "timestampColumn": "ts", "interval": "30s", "tolerance": "5s"}
+}

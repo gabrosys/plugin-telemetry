@@ -53,7 +53,7 @@ spec:
       databases: ["scratch_*"]
   events:
     querySets: [audit-events]
-    exportInterval: 10s
+    exportInterval: 20s
     maxRecordsPerRequest: 1000
     limits:
       maxRowsPerRun: 10000

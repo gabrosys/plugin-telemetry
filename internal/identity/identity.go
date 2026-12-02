@@ -99,6 +99,7 @@ func rules(refs clusterconfig.Refs) []rbacv1.PolicyRule {
 	add(apiv1.SchemeGroupVersion.Group, "clusters", refs.Cluster)
 	add(v1alpha1.GroupVersion.Group, "telemetryexporters", refs.Exporter)
 	add(v1alpha1.GroupVersion.Group, "metricquerysets", refs.QuerySets...)
+	add(v1alpha1.GroupVersion.Group, "eventquerysets", refs.EventQuerySets...)
 	add("", "configmaps", refs.ConfigMaps...)
 	add("", "secrets", refs.Secrets...)
 

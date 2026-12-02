@@ -25,6 +25,7 @@ import (
 type configuration struct {
 	settings       settings.Settings
 	result         sources.Result
+	events         sources.EventResult
 	defs           []queries.Definition // in the order of result.Entries
 	exporterDigest string               // of the files the exporter reads
 }
@@ -39,6 +40,7 @@ type replanner struct {
 	update func(planner.Plan)
 
 	loader     *sources.Loader
+	events     *sources.EventLoader
 	current    *configuration // nil until the first valid configuration
 	facts      *planner.Facts // nil until the first facts round
 	skipped    []string       // the databases skipped for their names in the last facts round
@@ -95,6 +97,7 @@ func (e *engine) reload(ctx context.Context) error {
 	}
 	e.files.Store(&files)
 	addFiles(h, read, s.Sources)
+	addFiles(h, read, eventSources(s))
 	exporterDigest := digestOf(read, exporterFiles(s.Exporter))
 	h.Write([]byte(exporterDigest))
 	d := hex.EncodeToString(h.Sum(nil))
@@ -118,10 +121,15 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 	} else {
 		r.loader.SetFiles(s.Sources)
 	}
-	res := r.loader.Load()
-	r.recordLoad(logger, res)
+	if r.events == nil {
+		r.events = sources.NewEventLoader(read, eventSources(s), r.cfg.Sensitive)
+	} else {
+		r.events.SetFiles(eventSources(s))
+	}
+	res, events := r.loader.Load(), r.events.Load()
+	r.recordLoad(logger, slices.Concat(res.Status, events.Status))
 
-	same := cur != nil && res.Hash == cur.result.Hash && reflect.DeepEqual(s, cur.settings)
+	same := cur != nil && res.Hash == cur.result.Hash && events.Hash == cur.events.Hash && reflect.DeepEqual(s, cur.settings)
 	if same && exporterDigest == cur.exporterDigest {
 		return nil
 	}
@@ -131,6 +139,7 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 		next = &c
 	} else {
 		next = r.define(s, res)
+		next.events = events
 	}
 	next.exporterDigest = exporterDigest
 	if err := e.apply(ctx, cur, next); err != nil {
@@ -153,9 +162,9 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 }
 
 // recordLoad counts and logs the outcome of each source and drops the series of the sources gone.
-func (r *replanner) recordLoad(logger log.Logger, res sources.Result) {
+func (r *replanner) recordLoad(logger log.Logger, statuses []sources.Status) {
 	keep := map[string]bool{r.cfg.Name(): true}
-	for _, st := range res.Status {
+	for _, st := range statuses {
 		keep[st.Source] = true
 		r.stats.ConfigLoad(st.Source, loadOutcome(st.Outcome), len(st.Duplicates))
 		switch st.Outcome {
@@ -259,7 +268,7 @@ func (r *replanner) replan(ctx context.Context) {
 
 // idle drops the configuration in force and hands the scheduler an empty plan.
 func (r *replanner) idle(ctx context.Context) {
-	r.current, r.facts, r.skipped, r.loader = nil, nil, nil, nil
+	r.current, r.facts, r.skipped, r.loader, r.events = nil, nil, nil, nil, nil
 	r.publish(ctx, planner.Plan{})
 }
 
@@ -329,9 +338,17 @@ func (r *replanner) whilePlanned(job planner.Job, fn func(sensitive bool)) {
 
 // watchedFiles lists every file the settings name that the engine reads.
 func watchedFiles(s settings.Settings) []string {
-	files := append([]string{}, s.Sources...)
+	files := slices.Concat(s.Sources, eventSources(s))
 	files = append(files, s.Postgres.PasswordFile)
 	return uniqueFiles(append(files, exporterFiles(s.Exporter)...))
+}
+
+// eventSources lists the event query files of s, in load order.
+func eventSources(s settings.Settings) []string {
+	if s.Events == nil {
+		return nil
+	}
+	return s.Events.Sources
 }
 
 // exporterFiles lists the files the exporter reads.

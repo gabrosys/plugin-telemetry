@@ -15,7 +15,8 @@ type TelemetryExporter struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec holds the exporter settings. The endpoint is required: set spec.exporter.endpoint, or put
-	// OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT in envFrom.
+	// OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and for events
+	// OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, in envFrom.
 	Spec TelemetryExporterSpec `json:"spec"`
 }
 
@@ -32,6 +33,7 @@ type TelemetryExporterList struct {
 //
 // +kubebuilder:validation:XValidation:rule="(has(self.envFrom) && (has(self.envFrom.configMap) || has(self.envFrom.secret))) || (has(self.exporter) && has(self.exporter.endpoint))",message="set exporter.endpoint or envFrom"
 // +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || (has(self.metrics) && has(self.metrics.interval) && !self.metrics.interval.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.metrics) && has(self.metrics.interval) ? duration(self.metrics.interval).getMilliseconds() : 30000)",message="exporter.timeout times 2 must not exceed metrics.interval, which is 30s when not set"
+// +kubebuilder:validation:XValidation:rule="!has(self.exporter) || !has(self.exporter.timeout) || !self.exporter.timeout.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || !has(self.events) || !has(self.events.querySets) || size(self.events.querySets) == 0 || (has(self.events.exportInterval) && !self.events.exportInterval.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')) || duration(self.exporter.timeout).getMilliseconds() * 2 <= (has(self.events.exportInterval) ? duration(self.events.exportInterval).getMilliseconds() : 10000)",message="exporter.timeout times 2 must not exceed events.exportInterval, which is 10s when not set"
 type TelemetryExporterSpec struct {
 	// Exporter is the OTLP connection.
 	//
@@ -42,10 +44,12 @@ type TelemetryExporterSpec struct {
 	// The sidecar reads the ENDPOINT, PROTOCOL, COMPRESSION, TIMEOUT (in milliseconds) and HEADERS keys
 	// of OTEL_EXPORTER_OTLP_, where `OTEL_EXPORTER_OTLP_METRICS_<NAME>` wins over `OTEL_EXPORTER_OTLP_<NAME>`,
 	// and OTEL_RESOURCE_ATTRIBUTES. A Secret key wins over the same ConfigMap key, and a field of
-	// spec.exporter wins over both. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is used as given.
-	// OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics appended when the protocol is http/protobuf. HEADERS
-	// and METRICS_HEADERS must be in the Secret, and the key in the ConfigMap is rejected. The keys
-	// CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are rejected: use spec.exporter.tls.
+	// spec.exporter wins over both. For events, `OTEL_EXPORTER_OTLP_LOGS_<NAME>` takes the place of the
+	// METRICS_ form. OTEL_EXPORTER_OTLP_METRICS_ENDPOINT and OTEL_EXPORTER_OTLP_LOGS_ENDPOINT are used as
+	// given. OTEL_EXPORTER_OTLP_ENDPOINT gets v1/metrics, or v1/logs for events, appended when the
+	// protocol is http/protobuf. HEADERS, METRICS_HEADERS and LOGS_HEADERS must be in the Secret, and
+	// the key in the ConfigMap is rejected. The keys CERTIFICATE, CLIENT_KEY and CLIENT_CERTIFICATE are
+	// rejected: use spec.exporter.tls.
 	// OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE other than
 	// cumulative and OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION other than
 	// explicit_bucket_histogram are rejected. INSECURE is ignored with a warning, because the endpoint
@@ -102,8 +106,9 @@ type OTLPExporter struct {
 	Protocol string `json:"protocol,omitempty"`
 
 	// Endpoint is the URL of the collector, such as https://collector:4318. An http:// endpoint is
-	// plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it. It has a
-	// host, and no user info, query or fragment. When empty, the ENDPOINT key of envFrom is used.
+	// plaintext and an https:// one uses TLS. For http/protobuf, v1/metrics is appended to it, and
+	// v1/logs for events. It has a host, and no user info, query or fragment. When empty, the ENDPOINT
+	// key of envFrom is used.
 	//
 	// +kubebuilder:validation:MaxLength=2048
 	// +optional
@@ -116,8 +121,9 @@ type OTLPExporter struct {
 	Compression string `json:"compression,omitempty"`
 
 	// Timeout is the time one export attempt may take, such as 10s. It must be at least 1s and at most
-	// half of spec.metrics.interval, which is 30s when not set. When empty, the TIMEOUT key of envFrom is used,
-	// else the lower of 10s and half the interval.
+	// half of spec.metrics.interval, which is 30s when not set. When spec.events.querySets is set, it is
+	// also at most half of spec.events.exportInterval, which is 10s when not set. When empty, the TIMEOUT
+	// key of envFrom is used, else the lower of 10s and half of each signal's export interval.
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32

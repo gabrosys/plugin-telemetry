@@ -95,6 +95,22 @@
           "watch"
         ],
         "apiGroups": [
+          "telemetry.gabrosys.github.io"
+        ],
+        "resources": [
+          "eventquerysets"
+        ],
+        "resourceNames": [
+          "audit"
+        ]
+      },
+      {
+        "verbs": [
+          "get",
+          "list",
+          "watch"
+        ],
+        "apiGroups": [
           ""
         ],
         "resources": [

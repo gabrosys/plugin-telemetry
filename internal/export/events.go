@@ -94,11 +94,12 @@ func (p *EventPipeline) Logger() log.Logger { return p.logger }
 
 // EventQueue holds the records waiting for export, at most maxBytes of record sizes and unused slots.
 type EventQueue struct {
-	mu       sync.Mutex // guards recs, sent, bytes and maxBytes
+	mu       sync.Mutex // guards recs, sent, bytes, maxBytes and closed
 	recs     []EventRecord
 	sent     int // the cleared slots at the start of recs, whose records were sent
 	bytes    int
 	maxBytes int
+	closed   bool // set by Close: Enqueue refuses every record
 	stats    *selfmetrics.Stats
 
 	sending sync.Mutex // held while an export sends from the head, so two loops never send the same records
@@ -118,6 +119,9 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.closed {
+		return false
+	}
 	// The unused slots after the append: the spare and sent ones in place, max(len(recs), queued/4) − len(recs) after realloc.
 	inPlace := cap(q.recs) - len(q.recs) + q.sent - len(recs)
 	moved := max(len(recs), (len(q.recs)-q.sent)/4) - len(recs)
@@ -132,6 +136,14 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	q.bytes += n
 	q.stats.EventQueueBytes(q.held())
 	return true
+}
+
+// Close makes later Enqueue calls refuse their records and report no bytes, so a run that loaded the queue
+// before the events export was removed brings back no series.
+func (q *EventQueue) Close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.closed = true
 }
 
 // SetMaxBytes makes maxBytes the cap of later Enqueue calls; the records queued stay.

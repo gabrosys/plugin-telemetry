@@ -511,7 +511,9 @@ func eventExport(s settings.Settings) eventExportSpec {
 func (e *engine) setEvents(ctx context.Context, s settings.Settings, res *resource.Resource, logExp *export.LogExporter) {
 	ev := s.Events
 	if ev == nil {
-		e.events.Store(nil)
+		if prev := e.events.Swap(nil); prev != nil {
+			prev.queue.Close()
+		}
 		stopRun(&e.eventLoop)
 		e.stats.DropEventExport()
 		return

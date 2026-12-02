@@ -881,6 +881,13 @@ var _ = Describe("Event query self-metrics", func() {
 		}
 	})
 
+	It("a run that loaded the removed events export queues nothing", func(ctx SpecContext) {
+		queued, after, err := engine.EventQueueMetricsAfterRemoval(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(queued).To(BeFalse())
+		Expect(after).NotTo(ContainElement("cnpg_otel_event_queue_bytes"))
+	})
+
 	It("event series stop", func() {
 		h := run(func(url string) *memConfig {
 			files := httpFiles()

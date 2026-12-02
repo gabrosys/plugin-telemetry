@@ -541,6 +541,23 @@ func EventExporterMetricsAfterRemoval(ctx context.Context) (before, after []stri
 	return before, after, errors.Join(err, e.mp.Shutdown(ctx))
 }
 
+// EventQueueMetricsAfterRemoval sets up events, then sets up settings without events and enqueues a record
+// through the removed sink's queue, as a run that loaded it before the removal does. It returns whether the
+// queue took the record and the metrics one collection of the engine has points for afterwards.
+func EventQueueMetricsAfterRemoval(ctx context.Context) (queued bool, after []string, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return false, nil, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	sink := e.events.Load()
+	e.setEvents(ctx, settings.Settings{}, nil, nil)
+	queued = sink.queue.Enqueue([]export.EventRecord{{Query: "q", Database: "app", Size: 1}})
+	after, err = collectedNames(ctx, e)
+	return queued, after, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
 // collectedNames returns the names of the metrics with points in one collection of e.
 func collectedNames(ctx context.Context, e *engine) ([]string, error) {
 	var rm metricdata.ResourceMetrics

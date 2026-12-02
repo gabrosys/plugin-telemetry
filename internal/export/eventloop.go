@@ -73,11 +73,13 @@ func (l *EventLoop) Run(ctx context.Context) error {
 func (l *EventLoop) drain(ctx context.Context) {
 	l.queue.sending.Lock()
 	defer l.queue.sending.Unlock()
-	recs := l.queue.head()
-	for len(recs) > 0 {
+	// The records queued now; later ones wait for the next drain.
+	left := len(l.queue.head())
+	for left > 0 {
+		recs := l.queue.head()[:left]
 		done, stop := l.send(ctx, recs[:l.request(recs)])
 		l.queue.remove(done)
-		recs = recs[done:]
+		left -= done
 		if stop {
 			return
 		}

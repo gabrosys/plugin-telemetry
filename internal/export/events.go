@@ -93,8 +93,9 @@ func (p *EventPipeline) Logger() log.Logger { return p.logger }
 
 // EventQueue holds the records waiting for export, at most maxBytes of record sizes.
 type EventQueue struct {
-	mu       sync.Mutex // guards recs, bytes and maxBytes
+	mu       sync.Mutex // guards recs, sent, bytes and maxBytes
 	recs     []EventRecord
+	sent     int // the cleared slots at the start of recs, whose records were sent
 	bytes    int
 	maxBytes int
 	stats    *selfmetrics.Stats
@@ -119,11 +120,8 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	if q.bytes+n > q.maxBytes {
 		return false
 	}
-	if need := len(q.recs) + len(recs); need > cap(q.recs) {
-		// A quarter more, so the spare slots stay within the record cost of events.Size.
-		grown := make([]EventRecord, len(q.recs), max(need, len(q.recs)+len(q.recs)/4))
-		copy(grown, q.recs)
-		q.recs = grown
+	if len(q.recs)+len(recs) > cap(q.recs) {
+		q.realloc(len(recs))
 	}
 	q.recs = append(q.recs, recs...)
 	q.bytes += n
@@ -138,27 +136,40 @@ func (q *EventQueue) SetMaxBytes(maxBytes int) {
 	q.maxBytes = maxBytes
 }
 
-// head returns the records queued now, oldest first.
+// realloc moves the queued records to a new array with room for more and a quarter of spare slots, which
+// stay within the record cost of events.Size; the sent slots stay behind.
+func (q *EventQueue) realloc(more int) {
+	queued := q.recs[q.sent:]
+	recs := make([]EventRecord, len(queued), len(queued)+max(more, len(queued)/4))
+	copy(recs, queued)
+	q.recs, q.sent = recs, 0
+}
+
+// head returns the records queued now, oldest first. A remove invalidates it.
 func (q *EventQueue) head() []EventRecord {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.recs[:len(q.recs):len(q.recs)]
+	return q.recs[q.sent:len(q.recs):len(q.recs)]
 }
 
-// remove drops the n oldest records.
+// remove drops the n oldest records, and compacts the array once its sent slots pass half of it.
 func (q *EventQueue) remove(n int) {
 	if n == 0 {
 		return
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for _, r := range q.recs[:n] {
+	sent := q.recs[q.sent : q.sent+n]
+	for _, r := range sent {
 		q.bytes -= r.Size
 	}
-	clear(q.recs[:n])
-	q.recs = q.recs[n:]
-	if len(q.recs) == 0 {
-		q.recs = nil
+	clear(sent)
+	q.sent += n
+	switch {
+	case q.sent == len(q.recs):
+		q.recs, q.sent = nil, 0
+	case q.sent > len(q.recs)/2:
+		q.realloc(0)
 	}
 	q.stats.EventQueueBytes(q.bytes)
 }

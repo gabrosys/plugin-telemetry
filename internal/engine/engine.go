@@ -748,7 +748,10 @@ func (e *engine) recordEvent(ctx context.Context, res executor.Result, sink *eve
 	e.plan.whileEventPlanned(job, func(sensitive bool) {
 		switch res.Outcome {
 		case selfmetrics.OutcomeOK, selfmetrics.OutcomeCapped:
-			e.plan.windows.Finish(res.Event, runQueue{ctx: ctx, sink: sink}, sink.limits.MaxOverlapHashes, e.stats)
+			// A false predicate reads no window.
+			if res.Event != nil {
+				e.plan.windows.Finish(res.Event, runQueue{ctx: ctx, sink: sink}, sink.limits.MaxOverlapHashes, e.stats)
+			}
 			e.eventErrs.Succeeded(logger, job.Query, job.Database)
 		case selfmetrics.OutcomeSkipped:
 			switch {

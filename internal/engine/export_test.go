@@ -543,3 +543,66 @@ func collectedNames(ctx context.Context, e *engine) ([]string, error) {
 	}
 	return names, nil
 }
+
+// RecordEvent plans the event job job, finishes a run of it that read up to upper, then begins a run that reads
+// up to upper + 1s, replans job out and back in when replan is set, and records the result result makes of
+// that run. It returns the job's window state before and after the record, and the event runs counted with
+// the result's outcome and the job's last success time, or zero, after it.
+func RecordEvent(
+	ctx context.Context, job planner.Job, upper time.Time, replan bool, result func(*events.Run) executor.Result,
+) (before, after events.State, counted int64, lastSuccess float64, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return before, after, 0, 0, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	defer e.teardown()
+	plan := planner.Plan{Jobs: []planner.Job{job}}
+	e.plan.setPlanned(planner.Plan{}, plan)
+	key := events.Key{Query: job.Query, Database: job.Database}
+	first := e.plan.windows.Begin(key, job.Event, upper, upper)
+	if first == nil {
+		return before, after, 0, 0, errors.New("the event job is not planned")
+	}
+	e.plan.windows.Finish(first, Discard{}, 0, e.stats)
+	before, _ = e.plan.windows.Get(key, job.Fingerprint)
+
+	run := e.plan.windows.Begin(key, job.Event, upper.Add(time.Second), upper.Add(time.Second))
+	if replan {
+		e.plan.setPlanned(planner.Plan{}, planner.Plan{})
+		e.plan.setPlanned(planner.Plan{}, plan)
+	}
+	res := result(run)
+	e.recordEvent(ctx, res, e.events.Load())
+
+	after, _ = e.plan.windows.Get(key, job.Fingerprint)
+	if counted, err = runs(ctx, e, "cnpg_otel_event_runs_total", job, res.Outcome); err != nil {
+		return before, after, 0, 0, errors.Join(err, e.mp.Shutdown(ctx))
+	}
+	lastSuccess, err = lastValue(ctx, e, "cnpg_otel_event_last_success_timestamp_seconds", job)
+	return before, after, counted, lastSuccess, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// lastValue returns the value of the gauge name for job, from one collection of e; zero when it has none.
+func lastValue(ctx context.Context, e *engine, name string, job planner.Job) (float64, error) {
+	var rm metricdata.ResourceMetrics
+	if err := e.reader.Collect(ctx, &rm); err != nil {
+		return 0, fmt.Errorf("collect: %w", err)
+	}
+	want := attribute.NewSet(attribute.String("query", job.Query), attribute.String("database", job.Database))
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			g, ok := m.Data.(metricdata.Gauge[float64])
+			if m.Name != name || !ok {
+				continue
+			}
+			for _, dp := range g.DataPoints {
+				if dp.Attributes.Equals(&want) {
+					return dp.Value, nil
+				}
+			}
+		}
+	}
+	return 0, nil
+}

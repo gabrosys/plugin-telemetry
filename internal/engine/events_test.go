@@ -1,19 +1,26 @@
 package engine_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/go-logr/logr/funcr"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/events"
+	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // kubeNames is a memConfig whose event sources carry the Kubernetes source's names, eventqueryset/<name>.
@@ -69,5 +76,45 @@ var _ = Describe("Event runs", func() {
 		Expect(before.Lower).To(Equal(upper.Add(-2 * time.Second)))
 		Expect(after).To(Equal(before))
 		Expect(skipped).To(Equal(int64(1)))
+	})
+})
+
+// withLines returns ctx with a logger that keeps its lines, and the lines so far.
+func withLines(ctx context.Context) (context.Context, func() []string) {
+	var (
+		mu    sync.Mutex // guards lines
+		lines []string
+	)
+	logger := funcr.New(func(_, args string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, args)
+	}, funcr.Options{})
+	return ctrllog.IntoContext(ctx, logger), func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), lines...)
+	}
+}
+
+var _ = Describe("Event run results", func() {
+	d := events.Define("ev", sources.EventQuery{
+		Query: "SELECT $1::timestamptz AS ts WHERE $2::timestamptz IS NOT NULL", TimestampColumn: "ts",
+		Interval: time.Second, Tolerance: 2 * time.Second,
+	}, queries.Options{})
+	job := planner.Job{Query: "ev", Database: "app", Interval: time.Second, Fingerprint: d.Fingerprint, Def: &d.Definition, Event: &d}
+	upper := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	started := upper.Add(time.Second)
+
+	It("false predicate", func(ctx SpecContext) {
+		lctx, lines := withLines(ctx)
+		before, after, ok, last, err := engine.RecordEvent(lctx, job, upper, false, func(*events.Run) executor.Result {
+			return executor.Result{Job: job, Outcome: selfmetrics.OutcomeOK, Started: started}
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(Equal(int64(1)))
+		Expect(last).To(Equal(float64(started.UnixNano()) / float64(time.Second)))
+		Expect(after).To(Equal(before))
+		Expect(lines()).NotTo(ContainElement(ContainSubstring("panic")))
 	})
 })

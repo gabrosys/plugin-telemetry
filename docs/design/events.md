@@ -48,7 +48,7 @@ Consecutive windows overlap by `tolerance`, so a row in the overlap is read twic
 |---|---|---|---|
 | `maxRowsPerRun` | 10000 | 1 to 100000 | A run that reads more rows cancels its statement, sends the rows read so far, and counts the run as `capped` |
 | `maxBytesPerRun` | 1 MiB | 64 KiB to 16 MiB | The same, on the sum of the record sizes |
-| `maxRecordBytes` | 64 KiB | 1 KiB to `maxBytesPerRun` | A record with a larger body size is dropped and counted as `too_large` |
+| `maxRecordBytes` | 64 KiB | 1 KiB to `maxBytesPerRun` | A record with a larger body size, or a record larger than `maxBytesPerRun`, is dropped and counted as `too_large` |
 | `maxQueuedBytes` | 4 MiB | 64 KiB to 64 MiB | A run whose records don't fit in the queue is dropped whole and counted as `queue_full` |
 | `maxOverlapHashes` | 50000 | 0 to 1000000 | The hashes all overlap sets hold together ([Duplicates](#duplicates)) |
 
@@ -63,7 +63,7 @@ A row is dropped and counted when it can't become a record:
 | `outside_window` | Its event time is NULL or outside `[lower, upper)` |
 | `conversion` | A value can't be converted, or a text value isn't valid UTF-8 |
 | `duplicate` | Its hash is in the overlap set |
-| `too_large` | Its body size is larger than `maxRecordBytes` |
+| `too_large` | Its body size is larger than `maxRecordBytes`, or its size is larger than `maxBytesPerRun` |
 
 A result with two columns of the same name fails the run with outcome `error`, because a body can hold each key once.
 

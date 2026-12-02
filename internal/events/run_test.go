@@ -75,4 +75,33 @@ var _ = Describe("Row", func() {
 		Entry("a body of 1024 bytes", 988, true),
 		Entry("a body of 1025 bytes", 989, false),
 	)
+
+	It("drops a record larger than maxBytesPerRun as too_large and goes on", func() {
+		d := events.Define("ev", sources.EventQuery{
+			Query: "SELECT now() AS ts", TimestampColumn: "ts", Interval: 10 * time.Second, Tolerance: 2 * time.Second,
+		}, queries.Options{})
+		key := events.Key{Query: "ev", Database: "app"}
+		var w events.Windows
+		w.Plan(map[events.Key]string{key: d.Fingerprint})
+		upper := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		run := w.Begin(key, &d, upper, upper)
+		Expect(run).NotTo(BeNil())
+
+		m := pgtype.NewMap()
+		fields := []pgconn.FieldDescription{
+			{Name: "b", DataTypeOID: pgtype.TextOID, Format: pgtype.BinaryFormatCode},
+			{Name: "ts", DataTypeOID: pgtype.TimestamptzOID, Format: pgtype.BinaryFormatCode},
+		}
+		Expect(run.Columns(m, fields, settings.EventLimits{MaxRowsPerRun: 10, MaxRecordBytes: 4096, MaxBytesPerRun: 2048})).To(Succeed())
+		ts, err := m.Encode(pgtype.TimestamptzOID, pgtype.BinaryFormatCode, upper.Add(-time.Second), nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		// A body of 1536 bytes, within maxRecordBytes; the record costs more than maxBytesPerRun.
+		Expect(run.Row([][]byte{[]byte(strings.Repeat("x", 1500)), ts})).To(BeTrue())
+		Expect(run.Records).To(BeEmpty())
+		Expect(run.Dropped[events.DropTooLarge]).To(Equal(1))
+
+		Expect(run.Row([][]byte{[]byte("y"), ts})).To(BeTrue())
+		Expect(run.Records).To(HaveLen(1))
+	})
 })

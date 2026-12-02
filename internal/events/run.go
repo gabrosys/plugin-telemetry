@@ -103,7 +103,7 @@ func (r *Run) Row(raw [][]byte) bool {
 	switch {
 	case err != nil:
 		r.Dropped[DropConversion]++
-	case body > r.limits.MaxRecordBytes:
+	case body > r.limits.MaxRecordBytes || rec.Size > r.limits.MaxBytesPerRun:
 		r.Dropped[DropTooLarge]++
 	case r.bytes+rec.Size > r.limits.MaxBytesPerRun:
 		return false

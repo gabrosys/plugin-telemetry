@@ -99,6 +99,7 @@ type Stats struct {
 	eventRecords     map[queryDB]int64
 	eventDropped     map[dropKey]int64
 	eventUnkept      map[queryDB]int64
+	eventKeep        map[QueryDatabase]bool // the pairs of the last RetainEvents; nil before the first
 
 	exports       map[Outcome]int64
 	exported      map[pointKey]int64
@@ -327,10 +328,14 @@ func (s *Stats) EventRecords(query, database string, n int) {
 	s.eventRecords[queryDB{query, database}] += int64(n)
 }
 
-// EventDropped adds n to the rows or records of an event query dropped for a reason.
+// EventDropped adds n to the rows or records of an event query dropped for a reason, unless the last
+// RetainEvents left the query and database out.
 func (s *Stats) EventDropped(query, database, reason string, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.eventKeep != nil && !s.eventKeep[QueryDatabase{query, database}] {
+		return
+	}
 	s.eventDropped[dropKey{query, database, reason}] += int64(n)
 }
 
@@ -343,9 +348,14 @@ func (s *Stats) EventOverlapUnkept(query, database string, n int) {
 
 // RetainEvents drops the series of every event query and database not in keep.
 func (s *Stats) RetainEvents(keep map[QueryDatabase]bool) {
+	keep = maps.Clone(keep)
+	if keep == nil {
+		keep = map[QueryDatabase]bool{}
+	}
 	gone := func(query, database string) bool { return !keep[QueryDatabase{query, database}] }
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.eventKeep = keep
 	maps.DeleteFunc(s.eventRuns, func(k runKey, _ int64) bool { return gone(k.query, k.database) })
 	maps.DeleteFunc(s.eventLastSuccess, func(k queryDB, _ float64) bool { return gone(k.query, k.database) })
 	maps.DeleteFunc(s.eventRecords, func(k queryDB, _ int64) bool { return gone(k.query, k.database) })

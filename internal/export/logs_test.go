@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
 	logpb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc/codes"
@@ -379,6 +380,25 @@ var _ = Describe("Events export", func() {
 			srv.Respond()
 			h.stepIdle(10 * time.Second)
 			Consistently(srv.Requests, 200*time.Millisecond).Should(HaveLen(1))
+		})
+
+		It("permanent: counts no drop under a query that left the plan ("+protocol+")", func() {
+			srv := newLogServer(protocol)
+			fail := otlptest.Response{HTTPStatus: http.StatusBadRequest}
+			if protocol == settings.ProtocolGRPC {
+				fail = otlptest.Response{Code: codes.InvalidArgument}
+			}
+			srv.Respond(fail)
+			h := newEventHarness(1)
+			h.use(newLogExporter(eventSettings(protocol, logsEndpoint(protocol, srv))), 10*time.Second)
+			h.enqueue(emit(h.pipe, 0, 4, 10))
+			h.stats.RetainEvents(map[selfmetrics.QueryDatabase]bool{{Query: "other", Database: "app"}: true})
+			h.start()
+
+			h.stepUntilRequests(srv, 1)
+			Eventually(func() float64 { return h.value("cnpg_otel_event_queue_bytes") }).Should(BeZero())
+			dropped, _ := h.collect()["cnpg_otel_event_records_dropped_total"].Data.(metricdata.Sum[int64])
+			Expect(dropped.DataPoints).To(BeEmpty())
 		})
 
 		It("partial success: counts rejected records and resends none ("+protocol+")", func() {

@@ -1,8 +1,15 @@
-# plugin-telemetry
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/lockup-dark.svg">
+    <img src="docs/images/lockup.svg" alt="plugin-telemetry" width="600">
+  </picture>
+</p>
 
-> This plugin was built with AI assistance. Its quality and production readiness are still under review.
+<p align="center"><sub>An independent project, not sponsored or endorsed by CloudNativePG, the CNCF or the Linux Foundation. Built with AI assistance and still under review for production use.</sub></p>
 
-A CloudNativePG (CNPG) plugin that pushes a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. CNPG exposes the same metrics on a Prometheus endpoint in each instance pod. This plugin delivers them by push, so a cluster can move to an OpenTelemetry pipeline. It reads the custom-query configuration you already keep for CNPG's exporter, so your metric definitions keep working. It also reproduces CNPG's built-in `cnpg_collector_*` metrics, which dashboards depend on.
+---
+
+A plugin for CloudNativePG (CNPG) that pushes a Cluster's PostgreSQL metrics to an OpenTelemetry Collector over OTLP. CNPG exposes the same metrics on a Prometheus endpoint in each instance pod. This plugin delivers them by push, so a cluster can move to an OpenTelemetry pipeline. It reads the custom-query configuration you already keep for CNPG's exporter, so your metric definitions keep working. It also reproduces CNPG's built-in `cnpg_collector_*` metrics, which dashboards depend on.
 
 ## How it works
 
@@ -85,6 +92,10 @@ The kind targets deploy the plugin with `hack/deploy.sh`, which needs `perl`.
 ## Releases
 
 release-please opens a release PR with the next semantic version, derived from Conventional Commits. Merging it tags the release and pushes the image to a private ghcr.io package.
+
+## Trademarks
+
+CloudNativePG, OpenTelemetry, PostgreSQL and Kubernetes are trademarks of their respective owners. The names appear here only to identify the software this plugin works with. The logo is original artwork and uses none of their logos.
 
 ## License
 

@@ -20,7 +20,7 @@ A `TelemetryExporter` lists the `EventQuerySet` objects it uses in `spec.events.
 
 `instances` defaults to `primary` because a query on a replicated table returns the same rows on every instance, and every instance would send each event. `all` suits per-instance views such as `pg_stat_activity`. This departs from the metric queries, where CNPG's `primary` field defaults to false.
 
-The CRD rejects a missing required field and an out-of-range duration. The CRD can't check that the SQL uses both parameters. A query that doesn't fails each run, because the sidecar always binds two arguments.
+The CRD rejects a missing required field, an empty `query` or `timestampColumn`, and an out-of-range duration. The CRD can't check that the SQL uses both parameters. A query that doesn't fails each run, because the sidecar always binds two arguments.
 
 ## The window
 
@@ -54,7 +54,7 @@ Consecutive windows overlap by `tolerance`, so a row in the overlap is read twic
 
 A record's body size is the length of its body's JSON encoding, and `maxRecordBytes` limits it. A record's size is its body size, plus a fixed cost per record and per value (each map entry and list element, nested included), plus the bytes Go's allocator adds when it rounds up each text and bytes value. The size covers the memory the record holds in the sidecar; `maxBytesPerRun`, `maxQueuedBytes` and `cnpg_otel_event_queue_bytes` count it. A capped run still advances `lower` to its `upper`. Cost: a window over a cap, for example after a long outage, loses its rows past the cap, in the order the query returned them. A capped run that kept `lower` would read the same window, and hit the same cap, on every run.
 
-A run buffers its records and puts them in the queue only once it has ended without error: its statement read every row and its transaction committed, or the run was capped, which cancels its statement and aborts its read-only transaction. A run that fails halfway sends nothing and leaves its window for the next run. The memory that events hold is at most `maxQueuedBytes`, plus twice `maxBytesPerRun` for each run in flight, which holds its records and, while it queues them, their copies, plus the `maxOverlapHashes` hashes; at most `maxConnections` runs are in flight.
+A run buffers its records and puts them in the queue only once it has ended without error: its statement read every row and its transaction committed, or the run was capped, which cancels its statement and aborts its read-only transaction. A run that fails halfway sends nothing and leaves its window for the next run. Events hold at most `maxQueuedBytes`, plus twice `maxBytesPerRun` for each run in flight (its records and, while it queues them, their copies), plus the `maxOverlapHashes` hashes. At most `maxConnections` runs are in flight.
 
 A row is dropped and counted when it can't become a record:
 

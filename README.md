@@ -12,7 +12,7 @@ CNPG operator --> plugin --> sidecar in each instance pod --> OTLP --> your coll
 
 - Queries use CNPG's custom-query format, from the Cluster's monitoring ConfigMaps and Secrets or from a `MetricQuerySet`.
 - The `cnpg_collector_*` built-in metrics are reproduced.
-- Event queries from an `EventQuerySet` send each new row of a table or view as an OTLP event ([runbook](docs/runbook.md#7-send-query-events)).
+- Event queries from an `EventQuerySet` send each row that appeared in a time window as an OTLP event ([runbook](docs/runbook.md#7-send-query-events)).
 - Each query or group of queries has its own collection interval, and exports run on a separate cadence.
 - Configuration reloads while the pod runs, without a PostgreSQL restart.
 - The sidecar connects to PostgreSQL with a read-only role and reads the Kubernetes API with its own narrow token.

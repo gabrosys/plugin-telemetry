@@ -362,7 +362,7 @@ An event query reads the rows that appeared in a time window since its previous 
 
 ### Write an event query
 
-The SQL must use `$1` as the window's lower bound and `$2` as its upper bound. Both are `timestamptz`. `timestampColumn` names the result column that holds each row's event time, and it must be `timestamptz` too. Filter on that column with `>= $1 AND < $2`, so the query reads exactly the window `[$1, $2)`. An index on the column keeps each run to its window.
+The SQL must use `$1` as the window's lower bound and `$2` as its upper bound. Both are `timestamptz`. `timestampColumn` names the result column that holds each row's event time, and it must be `timestamptz` too. Filter on that column with `>= $1 AND < $2`, so the query reads exactly the window `[$1, $2)`.
 
 Event queries read what the monitoring role can read, which is what `pg_monitor` allows: the statistics views such as `pg_stat_activity`, not application tables. In peer mode that role is CloudNativePG's own `cnpg_metrics_exporter`. Granting the role more widens what both this sidecar and CloudNativePG's exporter can read, so this guide doesn't cover it.
 
@@ -392,7 +392,7 @@ Each record has the event name `postgresql.session.start` (the query's `name`, e
 
 `interval` is how often the query runs, at least 1 s. Each run reads from the previous run's upper bound minus `tolerance` up to the server's `now()`. A first run reads back `interval` + `tolerance`.
 
-`tolerance` covers rows that become visible after a run has read their window. It has no default, because the right value depends on the table. Take the longest of these delays:
+`tolerance` covers rows that become visible after a run has read their window. It has no default, because the right value depends on the source of the rows. Take the longest of these delays:
 
 - The time between a row's stamp and its commit. `DEFAULT now()` stamps a row with its transaction's start time, so a transaction that commits 3 s after it starts needs at least 3 s.
 - The clock skew between the host that wrote the timestamp and this instance, when the application sets it.
@@ -428,7 +428,7 @@ The sidecar reports these metrics with its other self-metrics ([events.md](desig
 - `cnpg_otel_event_last_success_timestamp_seconds` per query and database. A table with no new rows sends no records, so watch this metric, not the export heartbeat, to find a query that has stopped.
 - `cnpg_otel_event_records_total`: records put in the queue.
 - `cnpg_otel_event_records_dropped_total` by `reason` (table below).
-- `cnpg_otel_event_queue_bytes`: the bytes waiting for export, at most `limits.maxQueuedBytes`. After a reload lowers that limit, the records already queued stay until an export sends or drops them.
+- `cnpg_otel_event_queue_bytes`: the bytes the queue holds, at most `limits.maxQueuedBytes`. After a reload lowers that limit, the records already queued stay until an export sends or drops them.
 - `cnpg_otel_event_overlap_unkept_total`: overlap rows whose hash wasn't kept because `maxOverlapHashes` was reached. Those rows can arrive twice.
 - `otel.sdk.exporter.log.exported`: records the collector accepted, or rejected with `error.type`.
 - `cnpg_otel_last_event_export_success_timestamp_seconds`: the time of the last export with at least one accepted record.

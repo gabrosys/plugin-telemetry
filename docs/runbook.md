@@ -364,30 +364,15 @@ An event query reads the rows that appeared in a time window since its previous 
 
 The SQL must use `$1` as the window's lower bound and `$2` as its upper bound. Both are `timestamptz`. `timestampColumn` names the result column that holds each row's event time, and it must be `timestamptz` too. Filter on that column with `>= $1 AND < $2`, so the query reads exactly the window `[$1, $2)`. An index on the column keeps each run to its window.
 
-`docs/examples/eventqueryset.yaml` sends the rows of an audit table. Create the table and let the sidecar's role read it. In password mode, `ROLE` still holds your role from [section 4](#password-mode). In peer mode the role is `cnpg_metrics_exporter`.
+Event queries read what the monitoring role can read, which is what `pg_monitor` allows: the statistics views such as `pg_stat_activity`, not application tables. In peer mode that role is CloudNativePG's own `cnpg_metrics_exporter`. Granting the role more widens what both this sidecar and CloudNativePG's exporter can read, so this guide doesn't cover it.
 
-```bash
-ROLE=${ROLE:-cnpg_metrics_exporter}
-PRIMARY=$(kubectl get cluster.postgresql.cnpg.io $CLUSTER -n $NS -o jsonpath='{.status.currentPrimary}')
-kubectl exec -i $PRIMARY -n $NS -c postgres -- psql -v ON_ERROR_STOP=1 -d app <<EOF
-CREATE SCHEMA IF NOT EXISTS audit;
-CREATE TABLE IF NOT EXISTS audit.log (
-  id bigint GENERATED ALWAYS AS IDENTITY,
-  ts timestamptz NOT NULL DEFAULT now(),
-  actor text NOT NULL,
-  action text NOT NULL
-);
-CREATE INDEX IF NOT EXISTS log_ts_idx ON audit.log (ts);
-GRANT USAGE ON SCHEMA audit TO $ROLE;
-GRANT SELECT ON audit.log TO $ROLE;
-EOF
-```
+`docs/examples/eventqueryset.yaml` sends each new session as an event. It reads `pg_stat_activity` on every instance and leaves out the statement text.
 
-Then apply the set and list it in the TelemetryExporter.
+Apply the set and list it in the TelemetryExporter.
 
 ```bash
 kubectl apply -n $NS -f docs/examples/eventqueryset.yaml
-kubectl patch telemetryexporter default -n $NS --type merge -p '{"spec":{"events":{"querySets":["audit-events"]}}}'
+kubectl patch telemetryexporter default -n $NS --type merge -p '{"spec":{"events":{"querySets":["session-events"]}}}'
 ```
 
 A TelemetryExporter lists at most 16 sets, each with at most 128 queries. When a key appears in two sets, the later set wins. Adding, editing or removing event queries rolls no instance. The identity controller grants the sidecar read access to each listed set, and the sidecar loads it like a `MetricQuerySet`, as the source `eventqueryset/<name>`.
@@ -401,7 +386,7 @@ kubectl exec $CLUSTER-1 -n $NS -c otel-metrics -- /plugin-telemetry instance val
 kubectl exec $CLUSTER-1 -n $NS -c otel-metrics -- /plugin-telemetry instance test
 ```
 
-Each record has the event name `audit.entry` (the query's `name`, else its key), the row's `ts` as its timestamp, the attribute `db.namespace` with the database it read, and a body with one entry per result column. The example collector's `debug` exporter logs the records it gets.
+Each record has the event name `postgresql.session.start` (the query's `name`, else its key), the row's `backend_start` as its timestamp, the attribute `db.namespace` with the database it read, and a body with one entry per result column. The example collector's `debug` exporter logs the records it gets.
 
 ### Choose the interval and the tolerance
 

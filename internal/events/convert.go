@@ -174,6 +174,38 @@ func jsonValue(doc any) (attribute.Value, error) {
 	return attribute.Value{}, fmt.Errorf("JSON value of type %T", doc)
 }
 
+// Costs added to the body's JSON length, which cover the memory a queued record holds.
+const (
+	recordCost = 832 // the record, and its spare slot in the queue
+	valueCost  = 96  // the slot of each map entry and list element, and its allocation's rounding
+)
+
+// Size is the size of a record whose body is body: its JSON length, plus recordCost, plus valueCost for each map
+// entry and list element, nested included.
+func Size(body attribute.Value) (int, error) {
+	n, err := jsonSize(body)
+	if err != nil {
+		return 0, err
+	}
+	return n + recordCost + valueCost*values(body), nil
+}
+
+// values counts the map entries and list elements of v, nested included.
+func values(v attribute.Value) int {
+	n := 0
+	if v.Type() == attribute.MAP {
+		for _, kv := range v.AsMap() {
+			n += 1 + values(kv.Value)
+		}
+	}
+	if v.Type() == attribute.SLICE {
+		for _, e := range v.AsSlice() {
+			n += 1 + values(e)
+		}
+	}
+	return n
+}
+
 // jsonSize is the length of v's JSON encoding, with bytes in base64 and NaN and infinities as strings.
 func jsonSize(v attribute.Value) (int, error) {
 	var b bytes.Buffer

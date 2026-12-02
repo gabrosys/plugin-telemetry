@@ -269,7 +269,7 @@ var _ = Describe("Event run", func() {
 	})
 
 	It("byte cap", func(ctx SpecContext) {
-		// {"b":"…","ts":"YYYY-MM-DDTHH:MM:SSZ"} is 36 bytes besides the repeated x.
+		// {"b":"…","ts":"YYYY-MM-DDTHH:MM:SSZ"} is 36 bytes besides the repeated x, so 20000 bytes of JSON.
 		r := newRunner("postgres", `SELECT repeat('x', 19964) AS b, date_trunc('second', $2::timestamptz) - interval '1 second' AS ts
 			FROM generate_series(1, 5) WHERE $1::timestamptz < $2`,
 			func(_ *sources.EventQuery, l *settings.EventLimits) { l.MaxBytesPerRun = 65536 })
@@ -277,7 +277,7 @@ var _ = Describe("Event run", func() {
 		recs := r.queue.take()
 		Expect(recs).To(HaveLen(3))
 		for _, rec := range recs {
-			Expect(rec.Size).To(Equal(20000))
+			Expect(rec.Size).To(Equal(20000 + events.RecordCost + 2*events.ValueCost))
 		}
 	})
 

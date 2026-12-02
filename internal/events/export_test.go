@@ -6,3 +6,9 @@ func SetConverter(f Converter) (restore func()) {
 	convert = f
 	return func() { convert = prev }
 }
+
+// The costs Size adds to a body's JSON length.
+const (
+	RecordCost = recordCost
+	ValueCost  = valueCost
+)

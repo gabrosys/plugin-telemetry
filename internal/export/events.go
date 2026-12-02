@@ -2,7 +2,6 @@ package export
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"go.opentelemetry.io/otel/log"
@@ -18,7 +17,7 @@ type EventRecord struct {
 	Record   sdklog.Record
 	Query    string
 	Database string
-	Size     int // length of the body's JSON encoding, computed by the caller
+	Size     int // computed by the caller, events.Size
 }
 
 // RunBuffer holds the records emitted with a context that carries it.
@@ -35,11 +34,14 @@ func WithRunBuffer(ctx context.Context) (context.Context, *RunBuffer) {
 	return context.WithValue(ctx, runBufferKey{}, b), b
 }
 
-// Records returns the records emitted so far, in order.
+// Records returns the records emitted since the last call, in order, and empties the buffer. The slice is
+// valid until the next Emit with the buffer.
 func (b *RunBuffer) Records() []sdklog.Record {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Clone(b.recs)
+	recs := b.recs
+	b.recs = b.recs[:0]
+	return recs
 }
 
 func runBufferFrom(ctx context.Context) *RunBuffer {
@@ -116,6 +118,12 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	defer q.mu.Unlock()
 	if q.bytes+n > q.maxBytes {
 		return false
+	}
+	if need := len(q.recs) + len(recs); need > cap(q.recs) {
+		// A quarter more, so the spare slots stay within the record cost of events.Size.
+		grown := make([]EventRecord, len(q.recs), max(need, len(q.recs)+len(q.recs)/4))
+		copy(grown, q.recs)
+		q.recs = grown
 	}
 	q.recs = append(q.recs, recs...)
 	q.bytes += n

@@ -168,7 +168,7 @@ func (r *Run) record(raw [][]byte, at time.Time) (Record, error) {
 		kvs[i] = attribute.KeyValue{Key: attribute.Key(f.Name), Value: val}
 	}
 	body := attribute.MapValue(kvs...)
-	size, err := jsonSize(body)
+	size, err := Size(body)
 	if err != nil {
 		return Record{}, err
 	}

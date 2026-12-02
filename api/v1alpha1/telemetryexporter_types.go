@@ -476,14 +476,14 @@ type EventLimits struct {
 	// +optional
 	MaxRowsPerRun *int32 `json:"maxRowsPerRun,omitempty"`
 
-	// MaxBytesPerRun is the most record bytes one run sends, counted as JSON. The default is 1048576.
+	// MaxBytesPerRun is the most record bytes one run sends. The default is 1048576.
 	//
 	// +kubebuilder:validation:Minimum=65536
 	// +kubebuilder:validation:Maximum=16777216
 	// +optional
 	MaxBytesPerRun *int32 `json:"maxBytesPerRun,omitempty"`
 
-	// MaxRecordBytes is the largest record, in bytes of JSON, up to maxBytesPerRun. The default is 65536.
+	// MaxRecordBytes is the largest record size, up to maxBytesPerRun. A record's size is its body's JSON length plus a fixed cost per record and per value. The default is 65536.
 	//
 	// +kubebuilder:validation:Minimum=1024
 	// +optional

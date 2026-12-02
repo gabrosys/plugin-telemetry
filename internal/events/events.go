@@ -48,7 +48,7 @@ type Record struct {
 	Record   log.Record
 	Query    string
 	Database string
-	Size     int // the length of the body's JSON encoding
+	Size     int // Size of the record's body
 }
 
 // Queue takes the records of a run.

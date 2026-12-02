@@ -123,17 +123,16 @@ type runQueue struct {
 func (q runQueue) Enqueue(recs []events.Record) bool {
 	ctx, buf := export.WithRunBuffer(q.ctx)
 	logger := q.sink.pipeline.Logger()
-	for i := range recs {
-		logger.Emit(ctx, recs[i].Record)
-	}
-	built := buf.Records()
-	// The pipeline keeps every record emitted with a buffer; a shortfall would pair records with the wrong query.
-	if len(built) != len(recs) {
-		return false
-	}
 	out := make([]export.EventRecord, len(recs))
 	for i := range recs {
-		out[i] = export.EventRecord{Record: built[i], Query: recs[i].Query, Database: recs[i].Database, Size: recs[i].Size}
+		// One record at a time, so the buffer holds one and out is the run's only copy.
+		logger.Emit(ctx, recs[i].Record)
+		built := buf.Records()
+		// The pipeline keeps every record emitted with a buffer; a shortfall would pair records with the wrong query.
+		if len(built) != 1 {
+			return false
+		}
+		out[i] = export.EventRecord{Record: built[0], Query: recs[i].Query, Database: recs[i].Database, Size: recs[i].Size}
 	}
 	return q.sink.queue.Enqueue(out)
 }

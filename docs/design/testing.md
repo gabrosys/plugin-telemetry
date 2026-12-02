@@ -65,7 +65,7 @@ GitHub Actions, with every action pinned by SHA and a `# vX.Y.Z` comment naming 
 
 Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret. Every job has a timeout. No workflow uses `pull_request_target` or `workflow_run`, checkout never persists credentials, `run` scripts hold no `${{ }}` expression, and every `uses:` pinned by SHA ends with a `# vX.Y.Z` comment. Only `release.yml` pushes, and only from jobs that run after release-please has created a release; release-please bumps the minor version for an incompatible change while the version is 0.x. `e2e.yml` offers the Makefile's suites and CNPG versions. `test/policy` checks all of these rules (`test/policy/workflows_test.go`).
 
-Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five on CNPG v1.30.2 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
+Images are built locally and loaded into kind with `kind load`; CI and e2e build them without pushing. A manually triggered e2e workflow builds the image, loads it into kind and runs one suite of the five, or `measure`, on CNPG v1.30.2 and `main` (`engine` without kind). It pushes nothing (`.github/workflows/e2e.yml`).
 
 ## Releases
 

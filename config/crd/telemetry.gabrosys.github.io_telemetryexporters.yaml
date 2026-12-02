@@ -117,7 +117,8 @@ spec:
                     properties:
                       maxBytesPerRun:
                         description: MaxBytesPerRun is the most record bytes one run
-                          sends. The default is 1048576.
+                          sends, counted as the memory the records hold. The default
+                          is 1048576.
                         format: int32
                         maximum: 16777216
                         minimum: 65536
@@ -131,16 +132,15 @@ spec:
                         type: integer
                       maxQueuedBytes:
                         description: MaxQueuedBytes is the most record bytes waiting
-                          for export. The default is 4194304.
+                          for export, counted as the memory the records hold. The
+                          default is 4194304.
                         format: int32
                         maximum: 67108864
                         minimum: 65536
                         type: integer
                       maxRecordBytes:
-                        description: MaxRecordBytes is the largest record size, up
-                          to maxBytesPerRun. A record's size is its body's JSON length
-                          plus a fixed cost per record and per value. The default
-                          is 65536.
+                        description: MaxRecordBytes is the largest record, in bytes
+                          of JSON, up to maxBytesPerRun. The default is 65536.
                         format: int32
                         minimum: 1024
                         type: integer

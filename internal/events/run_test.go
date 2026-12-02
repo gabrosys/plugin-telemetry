@@ -1,13 +1,17 @@
 package events_test
 
 import (
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
@@ -35,4 +39,40 @@ var _ = Describe("Finish", func() {
 		Expect(ok).To(BeTrue())
 		Expect(s.Lower).To(Equal(upper.Add(-2 * time.Second)))
 	})
+})
+
+var _ = Describe("Row", func() {
+	DescribeTable("maxRecordBytes limits the body's JSON length", func(text int, kept bool) {
+		d := events.Define("ev", sources.EventQuery{
+			Query: "SELECT now() AS ts", TimestampColumn: "ts", Interval: 10 * time.Second, Tolerance: 2 * time.Second,
+		}, queries.Options{})
+		key := events.Key{Query: "ev", Database: "app"}
+		var w events.Windows
+		w.Plan(map[events.Key]string{key: d.Fingerprint})
+		upper := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		run := w.Begin(key, &d, upper, upper)
+		Expect(run).NotTo(BeNil())
+
+		m := pgtype.NewMap()
+		fields := []pgconn.FieldDescription{
+			{Name: "b", DataTypeOID: pgtype.TextOID, Format: pgtype.BinaryFormatCode},
+			{Name: "ts", DataTypeOID: pgtype.TimestamptzOID, Format: pgtype.BinaryFormatCode},
+		}
+		Expect(run.Columns(m, fields, settings.EventLimits{MaxRowsPerRun: 10, MaxRecordBytes: 1024, MaxBytesPerRun: 1 << 20})).To(Succeed())
+		ts, err := m.Encode(pgtype.TimestamptzOID, pgtype.BinaryFormatCode, upper.Add(-time.Second), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.Row([][]byte{[]byte(strings.Repeat("x", text)), ts})).To(BeTrue())
+
+		if kept {
+			Expect(run.Records).To(HaveLen(1))
+			Expect(run.Dropped[events.DropTooLarge]).To(BeZero())
+		} else {
+			Expect(run.Records).To(BeEmpty())
+			Expect(run.Dropped[events.DropTooLarge]).To(Equal(1))
+		}
+	},
+		// {"b":"…","ts":"2026-01-02T03:04:04Z"} is 36 bytes besides the text.
+		Entry("a body of 1024 bytes", 988, true),
+		Entry("a body of 1025 bytes", 989, false),
+	)
 })

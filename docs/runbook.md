@@ -438,11 +438,11 @@ The sidecar reports these metrics with its other self-metrics ([events.md](desig
 | `outside_window` | The row's event time is NULL or outside `[$1, $2)` | Filter on `timestampColumn` with `>= $1 AND < $2` |
 | `conversion` | A value can't be converted, or a text value isn't valid UTF-8 | Cast the column in the SQL, or leave it out |
 | `duplicate` | The row's hash is in the overlap set | Nothing. The overlap reads these rows twice |
-| `too_large` | The record is larger than `limits.maxRecordBytes` (64 KiB by default) | Select less, or raise the limit, up to `maxBytesPerRun` |
+| `too_large` | The record's body is larger than `limits.maxRecordBytes` (64 KiB of JSON by default) | Select less, or raise the limit, up to `maxBytesPerRun` |
 | `queue_full` | The run's records don't fit in the queue, so the whole run is dropped | Check that exports work, then raise `limits.maxQueuedBytes` if needed |
 | `export` | An export failed with a permanent error | Read `otel.sdk.exporter.log.exported` and the sidecar's log. Records the collector rejected count only in `otel.sdk.exporter.log.exported{error.type="rejected"}` |
 
-A record's size counts its JSON body plus the memory the record holds beyond it, so the queue and run caps bound the memory events hold: at most `maxQueuedBytes`, plus `maxBytesPerRun` for each run in flight, plus the overlap hashes. Small rows cost more than their JSON, so fewer of them fit in the queue. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
+`maxBytesPerRun`, `maxQueuedBytes` and `cnpg_otel_event_queue_bytes` count a record's size: its JSON body plus the memory the record holds beyond it. So the memory events hold is at most `maxQueuedBytes`, plus twice `maxBytesPerRun` for each run in flight, plus the overlap hashes. Small rows cost more than their JSON, so fewer of them fit in the queue. At most `spec.metrics.limits.maxConnections` runs are in flight. Raise `sidecarMemory` before you raise these limits.
 
 ## 8. Troubleshooting
 

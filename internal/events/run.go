@@ -99,11 +99,11 @@ func (r *Run) Row(raw [][]byte) bool {
 		r.Dropped[DropDuplicate]++
 		return true
 	}
-	rec, err := r.record(raw, at)
+	rec, body, err := r.record(raw, at)
 	switch {
 	case err != nil:
 		r.Dropped[DropConversion]++
-	case rec.Size > r.limits.MaxRecordBytes:
+	case body > r.limits.MaxRecordBytes:
 		r.Dropped[DropTooLarge]++
 	case r.bytes+rec.Size > r.limits.MaxBytesPerRun:
 		return false
@@ -156,21 +156,21 @@ func (r *Run) hash(raw [][]byte) uint64 {
 	return maphash.Bytes(seed, b)
 }
 
-// record converts one row whose event time is at.
-func (r *Run) record(raw [][]byte, at time.Time) (Record, error) {
+// record converts one row whose event time is at, and returns the length of its body's JSON encoding.
+func (r *Run) record(raw [][]byte, at time.Time) (Record, int, error) {
 	kvs := make([]attribute.KeyValue, len(raw))
 	for i, v := range raw {
 		f := r.fields[i]
 		val, err := r.convert(r.typeMap, f.DataTypeOID, f.Format, v)
 		if err != nil {
-			return Record{}, fmt.Errorf("column %q: %w", f.Name, err)
+			return Record{}, 0, fmt.Errorf("column %q: %w", f.Name, err)
 		}
 		kvs[i] = attribute.KeyValue{Key: attribute.Key(f.Name), Value: val}
 	}
 	body := attribute.MapValue(kvs...)
-	size, err := Size(body)
+	n, err := jsonSize(body)
 	if err != nil {
-		return Record{}, err
+		return Record{}, 0, err
 	}
 	var rec log.Record
 	rec.SetEventName(r.def.EventName)
@@ -178,5 +178,5 @@ func (r *Run) record(raw [][]byte, at time.Time) (Record, error) {
 	rec.SetObservedTimestamp(r.started)
 	rec.SetBody(body)
 	rec.AddAttributes(semconv.DBNamespace(r.Key.Database))
-	return Record{Record: rec, Query: r.Key.Query, Database: r.Key.Database, Size: size}, nil
+	return Record{Record: rec, Query: r.Key.Query, Database: r.Key.Database, Size: n + overhead(body)}, n, nil
 }

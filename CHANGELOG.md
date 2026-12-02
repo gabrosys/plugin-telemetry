@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.6.0...v0.7.0) (2026-12-02)
+
+
+### Features
+
+* add query events ([#17](https://github.com/gabrosys/plugin-telemetry/issues/17)) ([967dd53](https://github.com/gabrosys/plugin-telemetry/commit/967dd530813bea867202648e16935eb9216e0d8c))
+
 ## [0.6.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.5.1...v0.6.0) (2026-12-02)
 
 

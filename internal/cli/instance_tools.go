@@ -50,14 +50,10 @@ func loadConfig(cfg engine.Config) (*config, error) {
 		eventFiles = s.Events.Sources
 	}
 	ev := sources.NewEventLoader(cfg.ReadFile, eventFiles, cfg.Sensitive).Load()
-	eventDefs := make([]events.Definition, 0, len(ev.Entries))
-	for _, e := range ev.Entries {
-		eventDefs = append(eventDefs, events.Define(e.Key, e.Query, queries.Options{Sensitive: cfg.Sensitive(e.Source)}))
-	}
 
 	return &config{
 		read: cfg.ReadFile, settings: s, result: res, defs: engine.Definitions(cfg, s, res),
-		events: ev, eventDefs: eventDefs,
+		events: ev, eventDefs: engine.EventDefinitions(cfg, ev),
 	}, nil
 }
 

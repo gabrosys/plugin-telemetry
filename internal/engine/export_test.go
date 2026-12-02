@@ -49,6 +49,12 @@ func RunWithWindows(ctx context.Context, o Options, gather func(context.Context,
 	return nil
 }
 
+// Discard is an events.Queue that takes every record and drops it.
+type Discard struct{}
+
+// Enqueue drops the records and reports true.
+func (Discard) Enqueue([]events.Record) bool { return true }
+
 // ErrorLog is errorLog.
 type ErrorLog = errorLog
 
@@ -440,7 +446,7 @@ func SkippedEventRun(ctx context.Context, job planner.Job, upper time.Time) (bef
 	if run == nil {
 		return before, after, 0, errors.New("the event job is not planned")
 	}
-	e.plan.windows.Finish(run, events.Discard{}, 0, e.stats)
+	e.plan.windows.Finish(run, Discard{}, 0, e.stats)
 	before, _ = e.plan.windows.Get(key, job.Fingerprint)
 
 	holdCtx, release := context.WithCancel(ctx)

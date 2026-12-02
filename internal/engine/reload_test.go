@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
@@ -142,7 +143,7 @@ var _ = Describe("Event planning", func() {
 			upper := lower.Add(q.Tolerance)
 			run := windows.Load().Begin(key, &d, upper, upper)
 			Expect(run).NotTo(BeNil())
-			Expect(windows.Load().Finish(run, events.Discard{}, 0, selfmetrics.NewStats())).To(BeTrue())
+			Expect(windows.Load().Finish(run, engine.Discard{}, 0, selfmetrics.NewStats())).To(BeTrue())
 		}
 		h.advance(func() bool { return plans() == 1 })
 		succeed(ev)

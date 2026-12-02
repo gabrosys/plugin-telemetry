@@ -57,12 +57,6 @@ type Queue interface {
 	Enqueue(records []Record) bool
 }
 
-// Discard is a Queue that takes every record and drops it.
-type Discard struct{}
-
-// Enqueue drops records and reports true.
-func (Discard) Enqueue([]Record) bool { return true }
-
 // DropReason is why a row or a record was dropped.
 type DropReason string
 

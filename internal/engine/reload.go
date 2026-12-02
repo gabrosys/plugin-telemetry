@@ -216,14 +216,20 @@ func Definitions(cfg Config, s settings.Settings, res sources.Result) []queries.
 	return defs
 }
 
+// EventDefinitions defines the event queries of ev; a source cfg marks sensitive gets a definition that quotes no value.
+func EventDefinitions(cfg Config, ev sources.EventResult) []events.Definition {
+	defs := make([]events.Definition, 0, len(ev.Entries))
+	for _, e := range ev.Entries {
+		defs = append(defs, events.Define(e.Key, e.Query, queries.Options{Sensitive: cfg.Sensitive(e.Source)}))
+	}
+	return defs
+}
+
 // define builds the configuration of s, res and the event queries ev.
 func (r *replanner) define(s settings.Settings, res sources.Result, ev sources.EventResult) *configuration {
-	eventDefs := make([]events.Definition, 0, len(ev.Entries))
-	for _, e := range ev.Entries {
-		opts := queries.Options{Sensitive: r.cfg.Sensitive(e.Source)}
-		eventDefs = append(eventDefs, events.Define(e.Key, e.Query, opts))
+	return &configuration{
+		settings: s, result: res, events: ev, defs: Definitions(r.cfg, s, res), eventDefs: EventDefinitions(r.cfg, ev),
 	}
-	return &configuration{settings: s, result: res, events: ev, defs: Definitions(r.cfg, s, res), eventDefs: eventDefs}
 }
 
 // commit logs the warnings of next and makes it the configuration in force.

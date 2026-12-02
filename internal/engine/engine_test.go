@@ -808,3 +808,105 @@ var _ = Describe("A superuser session role", func() {
 		Expect(connections).To(BeZero())
 	})
 })
+
+// eventMetrics are the self-metrics of the event queries and their export.
+var eventMetrics = []string{
+	"cnpg_otel_event_runs_total",
+	"cnpg_otel_event_last_success_timestamp_seconds",
+	"cnpg_otel_event_records_total",
+	"cnpg_otel_event_records_dropped_total",
+	"cnpg_otel_event_queue_bytes",
+	"cnpg_otel_event_overlap_unkept_total",
+	"otel.sdk.exporter.log.exported",
+	"cnpg_otel_last_event_export_success_timestamp_seconds",
+}
+
+// eventQueries is an EventQuerySet's spec.queries holding keys, each run every second.
+func eventQueries(keys ...string) string {
+	entries := make([]string, 0, len(keys))
+	for _, k := range keys {
+		entries = append(entries, fmt.Sprintf(
+			`%q:{"query":"SELECT $1::timestamptz AS ts WHERE $2::timestamptz IS NOT NULL","timestampColumn":"ts","interval":"1s","tolerance":"1s"}`, k))
+	}
+	return "{" + strings.Join(entries, ",") + "}"
+}
+
+// eventsSettings is fastSettings with the event queries of /mem/events.yaml, exported every second.
+func eventsSettings(endpoint string) string {
+	return fastSettings(endpoint) + fmt.Sprintf(`events:
+  endpoint: %s/v1/logs
+  exportInterval: 1s
+  sources: [/mem/events.yaml]
+`, endpoint)
+}
+
+// eventPointsOf returns the points of the cnpg_otel_event_* metrics in req whose query attribute is query.
+func eventPointsOf(req otlptest.Request, query string) []point {
+	var out []point
+	for _, name := range eventMetrics {
+		for _, p := range requestPoints(req, name) {
+			if p.attrs["query"] == query {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// metricRequests returns the metrics requests among reqs.
+func metricRequests(reqs []otlptest.Request) []otlptest.Request {
+	var out []otlptest.Request
+	for _, r := range reqs {
+		if r.Metrics != nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+var _ = Describe("Event query self-metrics", func() {
+	It("event series stop", func() {
+		h := run(func(url string) *memConfig {
+			files := httpFiles()
+			files["/mem/events.yaml"] = eventQueries("kept", "gone")
+			return newMemConfig(eventsSettings(url), files)
+		}, primary)
+		lastHas := func(query string) bool {
+			reqs := metricRequests(h.requests())
+			return len(reqs) > 0 && len(eventPointsOf(reqs[len(reqs)-1], query)) > 0
+		}
+		h.advance(func() bool { return lastHas("gone") && lastHas("kept") })
+
+		h.cfg.set(func() { h.cfg.files["/mem/events.yaml"] = eventQueries("kept") })
+		h.reload()
+		// An export the reload's clock steps started is received before the count is taken.
+		Eventually(func() bool {
+			n := len(h.requests())
+			time.Sleep(200 * time.Millisecond)
+			return len(h.requests()) == n
+		}).Should(BeTrue())
+		since := len(metricRequests(h.requests()))
+		h.advance(func() bool { return len(metricRequests(h.requests())) > since })
+
+		next := metricRequests(h.requests())[since]
+		Expect(eventPointsOf(next, "gone")).To(BeEmpty())
+		Expect(eventPointsOf(next, "kept")).NotTo(BeEmpty())
+	})
+
+	It("no events", func() {
+		count, restore := engine.CountEventBuilds()
+		DeferCleanup(restore)
+		h := run(func(url string) *memConfig { return newMemConfig(fastSettings(url), httpFiles()) }, primary)
+		h.advance(func() bool { return len(h.requests()) >= 3 })
+
+		exporters, pipelines, loops := count()
+		Expect([]int{exporters, pipelines, loops}).To(Equal([]int{0, 0, 0}))
+		Expect(metricNames(h.srv)).To(ContainElements("cnpg_otel_exports_total", "cnpg_otel_query_runs_total"))
+		for _, name := range eventMetrics {
+			Expect(metricNames(h.srv)).NotTo(ContainElement(name))
+		}
+		for _, req := range h.requests() {
+			Expect(req.Logs).To(BeNil())
+		}
+	})
+})

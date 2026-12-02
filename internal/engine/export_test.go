@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
+	"k8s.io/utils/clock"
 
 	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
@@ -430,7 +433,7 @@ func SkippedEventRun(ctx context.Context, job planner.Job, upper time.Time) (bef
 	}
 	e.swapPool(ctx, s)
 	defer e.teardown()
-	e.setEvents(s.Events)
+	e.setEvents(ctx, s, nil, nil)
 	e.plan.setPlanned(planner.Plan{}, planner.Plan{Jobs: []planner.Job{job}})
 	key := events.Key{Query: job.Query, Database: job.Database}
 	run := e.plan.windows.Begin(key, job.Event, upper, upper)
@@ -464,4 +467,28 @@ func SkippedEventRun(ctx context.Context, job planner.Job, upper time.Time) (bef
 	after, _ = e.plan.windows.Get(key, job.Fingerprint)
 	skipped, err = runs(ctx, e, "cnpg_otel_event_runs_total", job, selfmetrics.OutcomeSkipped)
 	return before, after, skipped, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// CountEventBuilds makes the constructors of the events exporter, pipeline and loop count their calls. It
+// returns the counts so far and the function that restores the constructors.
+func CountEventBuilds() (count func() (exporters, pipelines, loops int), restore func()) {
+	prevExp, prevPipe, prevLoop := newLogExporter, newEventPipeline, newEventLoop
+	var exporters, pipelines, loops atomic.Int32
+	newLogExporter = func(ctx context.Context, s settings.Settings, read sources.ReadFile) (*export.LogExporter, error) {
+		exporters.Add(1)
+		return prevExp(ctx, s, read)
+	}
+	newEventPipeline = func(res *resource.Resource) *export.EventPipeline {
+		pipelines.Add(1)
+		return prevPipe(res)
+	}
+	newEventLoop = func(
+		q *export.EventQueue, exp *export.LogExporter, clk clock.Clock, rnd *rand.Rand, stats *selfmetrics.Stats, interval time.Duration, maxRecords int,
+	) *export.EventLoop {
+		loops.Add(1)
+		return prevLoop(q, exp, clk, rnd, stats, interval, maxRecords)
+	}
+	count = func() (int, int, int) { return int(exporters.Load()), int(pipelines.Load()), int(loops.Load()) }
+	restore = func() { newLogExporter, newEventPipeline, newEventLoop = prevExp, prevPipe, prevLoop }
+	return count, restore
 }

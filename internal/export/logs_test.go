@@ -21,6 +21,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/gabrosys/plugin-telemetry/internal/export"
+	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/version"
 	"github.com/gabrosys/plugin-telemetry/test/otlptest"
@@ -586,5 +587,21 @@ var _ = Describe("Events export", func() {
 		Expect(srv.Requests()).To(HaveLen(2))
 		h.stepIdle(time.Nanosecond)
 		Expect(srv.Requests()).To(HaveLen(3))
+	})
+})
+
+var _ = Describe("The event queue", func() {
+	It("takes a new maxQueuedBytes and keeps its records", func() {
+		q := export.NewEventQueue(10, selfmetrics.NewStats())
+		rec := func(size int) []export.EventRecord {
+			return []export.EventRecord{{Query: "q", Database: "app", Size: size}}
+		}
+		Expect(q.Enqueue(rec(6))).To(BeTrue())
+		Expect(q.Enqueue(rec(10))).To(BeFalse())
+		q.SetMaxBytes(16)
+		Expect(q.Enqueue(rec(10))).To(BeTrue())
+		// 16 bytes stay queued under the lower cap, so not even 1 more fits.
+		q.SetMaxBytes(8)
+		Expect(q.Enqueue(rec(1))).To(BeFalse())
 	})
 })

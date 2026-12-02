@@ -108,7 +108,7 @@ func (e *engine) reload(ctx context.Context) error {
 	e.files.Store(&files)
 	addFiles(h, read, s.Sources)
 	addFiles(h, read, eventSources(s))
-	exporterDigest := digestOf(read, exporterFiles(s.Exporter))
+	exporterDigest := digestOf(read, exporterFiles(s))
 	h.Write([]byte(exporterDigest))
 	d := hex.EncodeToString(h.Sum(nil))
 	if d == r.digest {
@@ -384,7 +384,7 @@ func (r *replanner) whileEventPlanned(job planner.Job, fn func(sensitive bool)) 
 func watchedFiles(s settings.Settings) []string {
 	files := slices.Concat(s.Sources, eventSources(s))
 	files = append(files, s.Postgres.PasswordFile)
-	return uniqueFiles(append(files, exporterFiles(s.Exporter)...))
+	return uniqueFiles(append(files, exporterFiles(s)...))
 }
 
 // eventSources lists the event query files of s, in load order.
@@ -395,9 +395,14 @@ func eventSources(s settings.Settings) []string {
 	return s.Events.Sources
 }
 
-// exporterFiles lists the files the exporter reads.
-func exporterFiles(e settings.Exporter) []string {
-	return uniqueFiles([]string{e.HeadersFile, e.TLS.CAFile, e.TLS.CertFile, e.TLS.KeyFile})
+// exporterFiles lists the files the exporter and the events exporter read.
+func exporterFiles(s settings.Settings) []string {
+	e := s.Exporter
+	files := []string{e.HeadersFile, e.TLS.CAFile, e.TLS.CertFile, e.TLS.KeyFile}
+	if s.Events != nil {
+		files = append(files, s.Events.HeadersFile)
+	}
+	return uniqueFiles(files)
 }
 
 // uniqueFiles drops empty names and repeats, keeping the order.

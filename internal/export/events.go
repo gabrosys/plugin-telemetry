@@ -91,7 +91,7 @@ func (p *EventPipeline) Logger() log.Logger { return p.logger }
 
 // EventQueue holds the records waiting for export, at most maxBytes of record sizes.
 type EventQueue struct {
-	mu       sync.Mutex // guards recs and bytes
+	mu       sync.Mutex // guards recs, bytes and maxBytes
 	recs     []EventRecord
 	bytes    int
 	maxBytes int
@@ -121,6 +121,13 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	q.bytes += n
 	q.stats.EventQueueBytes(q.bytes)
 	return true
+}
+
+// SetMaxBytes makes maxBytes the cap of later Enqueue calls; the records queued stay.
+func (q *EventQueue) SetMaxBytes(maxBytes int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.maxBytes = maxBytes
 }
 
 // head returns the records queued now, oldest first.

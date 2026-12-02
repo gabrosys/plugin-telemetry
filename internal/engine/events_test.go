@@ -117,4 +117,14 @@ var _ = Describe("Event run results", func() {
 		Expect(after).To(Equal(before))
 		Expect(lines()).NotTo(ContainElement(ContainSubstring("panic")))
 	})
+
+	It("window changed in flight", func(ctx SpecContext) {
+		_, after, ok, last, err := engine.RecordEvent(ctx, job, upper, true, func(run *events.Run) executor.Result {
+			return executor.Result{Job: job, Outcome: selfmetrics.OutcomeOK, Started: started, Event: run}
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeZero())
+		Expect(last).To(BeZero())
+		Expect(after).To(Equal(events.State{}))
+	})
 })

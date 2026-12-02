@@ -737,8 +737,8 @@ func (e *engine) record(ctx context.Context, res executor.Result) {
 	})
 }
 
-// recordEvent counts the result of an event run that is still planned, moves its window past an ok or
-// capped run and hands that run's records to sink's queue.
+// recordEvent counts the result of an event run that is still planned on the window it began on, moves
+// that window past an ok or capped run and hands that run's records to sink's queue.
 func (e *engine) recordEvent(ctx context.Context, res executor.Result, sink *eventSink) {
 	if ctx.Err() != nil {
 		return
@@ -748,9 +748,9 @@ func (e *engine) recordEvent(ctx context.Context, res executor.Result, sink *eve
 	e.plan.whileEventPlanned(job, func(sensitive bool) {
 		switch res.Outcome {
 		case selfmetrics.OutcomeOK, selfmetrics.OutcomeCapped:
-			// A false predicate reads no window.
-			if res.Event != nil {
-				e.plan.windows.Finish(res.Event, runQueue{ctx: ctx, sink: sink}, sink.limits.MaxOverlapHashes, e.stats)
+			// A false predicate reads no window; a window replaced in flight belongs to a job counted anew.
+			if res.Event != nil && !e.plan.windows.Finish(res.Event, runQueue{ctx: ctx, sink: sink}, sink.limits.MaxOverlapHashes, e.stats) {
+				return
 			}
 			e.eventErrs.Succeeded(logger, job.Query, job.Database)
 		case selfmetrics.OutcomeSkipped:

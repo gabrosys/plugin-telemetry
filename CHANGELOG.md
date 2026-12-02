@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.5.1...v0.6.0) (2026-12-02)
+
+
+### Features
+
+* align the sidecar with cnpg and the design ([#15](https://github.com/gabrosys/plugin-telemetry/issues/15)) ([4826c1e](https://github.com/gabrosys/plugin-telemetry/commit/4826c1e576423427e81428e9b83b576233d30aff))
+
 ## [0.5.1](https://github.com/gabrosys/plugin-telemetry/compare/v0.5.0...v0.5.1) (2026-11-24)
 
 

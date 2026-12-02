@@ -50,10 +50,10 @@ _Appears in:_
 | Field | Description | Validation |
 | --- | --- | --- |
 | `maxRowsPerRun` _integer_ | MaxRowsPerRun is the most rows one run reads; past it the run sends what it read. The default is 10000. | Maximum: 100000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
-| `maxBytesPerRun` _integer_ | MaxBytesPerRun is the most record bytes one run sends, counted as JSON. The default is 1048576. | Maximum: 1.6777216e+07 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
+| `maxBytesPerRun` _integer_ | MaxBytesPerRun is the most record bytes one run sends, counted as JSON. The default is 1048576. | Maximum: 16777216 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
 | `maxRecordBytes` _integer_ | MaxRecordBytes is the largest record, in bytes of JSON, up to maxBytesPerRun. The default is 65536. | Minimum: 1024 <br />Optional: \{\} <br /> |
-| `maxQueuedBytes` _integer_ | MaxQueuedBytes is the most record bytes waiting for export. The default is 4194304. | Maximum: 6.7108864e+07 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
-| `maxOverlapHashes` _integer_ | MaxOverlapHashes is the most row hashes all queries keep to skip rows read twice. The default is 50000. | Maximum: 1e+06 <br />Minimum: 0 <br />Optional: \{\} <br /> |
+| `maxQueuedBytes` _integer_ | MaxQueuedBytes is the most record bytes waiting for export. The default is 4194304. | Maximum: 67108864 <br />Minimum: 65536 <br />Optional: \{\} <br /> |
+| `maxOverlapHashes` _integer_ | MaxOverlapHashes is the most row hashes all queries keep to skip rows read twice. The default is 50000. | Maximum: 1000000 <br />Minimum: 0 <br />Optional: \{\} <br /> |
 
 #### EventQuery
 

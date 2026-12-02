@@ -59,7 +59,7 @@ GitHub Actions, with every action pinned by SHA and a `# vX.Y.Z` comment naming 
 
 - build: binary and multi-arch image;
 - test: unit and integration;
-- lint: `golangci-lint config verify` and golangci-lint v2, actionlint, shellcheck on `hack/*.sh` and `test/pgtest/server.sh`, and `govulncheck` with the `e2e` and `integration` tags;
+- lint: `go mod tidy -diff`, `golangci-lint config verify` and golangci-lint v2, actionlint, shellcheck on `hack/*.sh` and `test/pgtest/server.sh`, and `govulncheck` with the `e2e` and `integration` tags;
 - the generate check: `make generate` leaves no diff.
 
 Every workflow starts from `permissions: {}` and grants each job only what it needs, and none reads a repository secret. Every job has a timeout. No workflow uses `pull_request_target` or `workflow_run`, checkout never persists credentials, `run` scripts hold no `${{ }}` expression, and every `uses:` pinned by SHA ends with a `# vX.Y.Z` comment. Only `release.yml` pushes, and only from jobs that run after release-please has created a release; release-please bumps the minor version for an incompatible change while the version is 0.x. `e2e.yml` offers the Makefile's suites and CNPG versions. `test/policy` checks all of these rules (`test/policy/workflows_test.go`).

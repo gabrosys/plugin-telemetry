@@ -170,7 +170,8 @@ e2e-matrix: image $(KIND) $(KUBECTL) $(CMCTL) ## Run the kind suites on one kind
 	exit $$failed
 
 .PHONY: lint
-lint: $(GOLANGCI_LINT) ## Run linters and the vulnerability scan
+lint: $(GOLANGCI_LINT) ## Check go.mod is tidy, run linters and the vulnerability scan
+	$(GO) mod tidy -diff
 	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 	$(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)

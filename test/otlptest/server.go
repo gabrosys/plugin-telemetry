@@ -1,4 +1,4 @@
-// Package otlptest is an OTLP/HTTP and OTLP/gRPC metrics receiver for tests.
+// Package otlptest is an OTLP/HTTP and OTLP/gRPC metrics and logs receiver for tests.
 package otlptest
 
 import (
@@ -19,10 +19,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	collogpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,7 +43,9 @@ type Request struct {
 	Header          http.Header // HTTP headers, or gRPC metadata
 	ContentEncoding string      // HTTP Content-Encoding, or the gRPC grpc-encoding
 	ClientCerts     []*x509.Certificate
-	Metrics         *colmetricpb.ExportMetricsServiceRequest // nil when the body did not decode
+	Metrics         *colmetricpb.ExportMetricsServiceRequest // nil when the body did not decode or held logs
+	Logs            *collogpb.ExportLogsServiceRequest       // nil when the body did not decode or held metrics
+	Size            int                                      // bytes of the request before compression
 	Received        time.Time
 }
 
@@ -70,13 +74,24 @@ func (r Request) Points() int {
 	return n
 }
 
+// Records counts the log records in the request.
+func (r Request) Records() int {
+	n := 0
+	for _, rl := range r.Logs.GetResourceLogs() {
+		for _, sl := range rl.GetScopeLogs() {
+			n += len(sl.GetLogRecords())
+		}
+	}
+	return n
+}
+
 // Response is how the server answers one request.
 type Response struct {
 	HTTPStatus int             // HTTP status; 0 is 200
 	RetryAfter string          // HTTP Retry-After header
 	Header     http.Header     // more HTTP response headers
 	Code       codes.Code      // gRPC status code
-	Rejected   int64           // partial success: rejected data points
+	Rejected   int64           // partial success: rejected data points or log records
 	Message    string          // partial success: error message
 	Delay      time.Duration   // wait before answering
 	Block      <-chan struct{} // answer only once closed
@@ -172,6 +187,14 @@ func (s *Server) wait(ctx context.Context, r Response) {
 	}
 }
 
+func logsPartialSuccess(r Response) *collogpb.ExportLogsServiceResponse {
+	out := &collogpb.ExportLogsServiceResponse{}
+	if r.Rejected != 0 || r.Message != "" {
+		out.PartialSuccess = &collogpb.ExportLogsPartialSuccess{RejectedLogRecords: r.Rejected, ErrorMessage: r.Message}
+	}
+	return out
+}
+
 func partialSuccess(r Response) *colmetricpb.ExportMetricsServiceResponse {
 	out := &colmetricpb.ExportMetricsServiceResponse{}
 	if r.Rejected != 0 || r.Message != "" {
@@ -215,11 +238,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS != nil {
 		req.ClientCerts = r.TLS.PeerCertificates
 	}
-	m, err := decodeHTTP(r)
-	if err != nil {
+	logs := strings.HasSuffix(r.URL.Path, "/v1/logs")
+	if err := decodeHTTP(r, &req, logs); err != nil {
 		s.note(err)
 	}
-	req.Metrics = m
 	resp := s.record(req)
 	s.wait(r.Context(), resp)
 
@@ -237,7 +259,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	body, err := proto.Marshal(partialSuccess(resp))
+	var answer proto.Message = partialSuccess(resp)
+	if logs {
+		answer = logsPartialSuccess(resp)
+	}
+	body, err := proto.Marshal(answer)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -248,16 +274,27 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func decodeHTTP(r *http.Request) (*colmetricpb.ExportMetricsServiceRequest, error) {
+// decodeHTTP reads the body into req: into Logs when logs is set, else into Metrics.
+func decodeHTTP(r *http.Request, req *Request, logs bool) error {
 	data, err := readBody(r)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	req.Size = len(data)
+	if logs {
+		m := &collogpb.ExportLogsServiceRequest{}
+		if err := proto.Unmarshal(data, m); err != nil {
+			return fmt.Errorf("decode body: %w", err)
+		}
+		req.Logs = m
+		return nil
 	}
 	m := &colmetricpb.ExportMetricsServiceRequest{}
 	if err := proto.Unmarshal(data, m); err != nil {
-		return nil, fmt.Errorf("decode body: %w", err)
+		return fmt.Errorf("decode body: %w", err)
 	}
-	return m, nil
+	req.Metrics = m
+	return nil
 }
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -308,6 +345,7 @@ func NewGRPCAt(addr string, tlsCfg *tls.Config) (*Server, error) {
 	}
 	gs := grpc.NewServer(opts...)
 	colmetricpb.RegisterMetricsServiceServer(gs, &metricsService{s: s})
+	collogpb.RegisterLogsServiceServer(gs, &logsService{s: s})
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -324,7 +362,29 @@ func NewGRPCAt(addr string, tlsCfg *tls.Config) (*Server, error) {
 }
 
 func (m *metricsService) Export(ctx context.Context, in *colmetricpb.ExportMetricsServiceRequest) (*colmetricpb.ExportMetricsServiceResponse, error) {
-	req := Request{Header: http.Header{}, Metrics: in}
+	resp, err := m.s.answerGRPC(ctx, Request{Metrics: in, Size: proto.Size(in)})
+	if err != nil {
+		return nil, err
+	}
+	return partialSuccess(resp), nil
+}
+
+type logsService struct {
+	collogpb.UnimplementedLogsServiceServer
+	s *Server
+}
+
+func (l *logsService) Export(ctx context.Context, in *collogpb.ExportLogsServiceRequest) (*collogpb.ExportLogsServiceResponse, error) {
+	resp, err := l.s.answerGRPC(ctx, Request{Logs: in, Size: proto.Size(in)})
+	if err != nil {
+		return nil, err
+	}
+	return logsPartialSuccess(resp), nil
+}
+
+// answerGRPC records req with the call's metadata, encoding and client certificates, and returns its scripted response.
+func (s *Server) answerGRPC(ctx context.Context, req Request) (Response, error) {
+	req.Header = http.Header{}
 	md, _ := metadata.FromIncomingContext(ctx)
 	for k, vs := range md {
 		for _, v := range vs {
@@ -341,12 +401,12 @@ func (m *metricsService) Export(ctx context.Context, in *colmetricpb.ExportMetri
 			req.ClientCerts = info.State.PeerCertificates
 		}
 	}
-	resp := m.s.record(req)
-	m.s.wait(ctx, resp)
+	resp := s.record(req)
+	s.wait(ctx, resp)
 	if resp.Code != codes.OK {
-		return nil, status.Error(resp.Code, "otlptest: "+resp.Code.String()) //nolint:wrapcheck // gRPC sends the status as is
+		return resp, status.Error(resp.Code, "otlptest: "+resp.Code.String()) //nolint:wrapcheck // gRPC sends the status as is
 	}
-	return partialSuccess(resp), nil
+	return resp, nil
 }
 
 type encodingKey struct{}

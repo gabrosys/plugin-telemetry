@@ -50,7 +50,7 @@ func (l *Loop) Run(ctx context.Context) error {
 
 	next := l.clk.Now().Add(time.Duration(l.rnd.Int64N(int64(l.interval))))
 	for {
-		if !l.sleepUntil(ctx, next) {
+		if !sleepUntil(ctx, l.clk, next) {
 			return nil
 		}
 		at := next
@@ -69,13 +69,13 @@ func (l *Loop) Run(ctx context.Context) error {
 	}
 }
 
-// sleepUntil waits for t on the loop's clock and reports false when ctx ends first.
-func (l *Loop) sleepUntil(ctx context.Context, t time.Time) bool {
-	d := t.Sub(l.clk.Now())
+// sleepUntil waits for t on clk and reports false when ctx ends first.
+func sleepUntil(ctx context.Context, clk clock.Clock, t time.Time) bool {
+	d := t.Sub(clk.Now())
 	if d <= 0 {
 		return ctx.Err() == nil
 	}
-	timer := l.clk.NewTimer(d)
+	timer := clk.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-timer.C():

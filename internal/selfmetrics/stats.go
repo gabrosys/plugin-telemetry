@@ -105,6 +105,12 @@ type Stats struct {
 	lastExportOK  float64
 	lastExportSet bool
 	duration      metric.Float64Histogram
+
+	eventQueueBytes   int64
+	eventQueueSet     bool
+	logsExported      map[pointKey]int64
+	lastEventExportOK float64
+	lastEventExportOn bool
 }
 
 // NewStats returns an empty store.
@@ -127,6 +133,7 @@ func NewStats() *Stats {
 		eventDropped:     map[dropKey]int64{},
 		eventUnkept:      map[queryDB]int64{},
 		exported:         map[pointKey]int64{},
+		logsExported:     map[pointKey]int64{},
 	}
 }
 
@@ -225,19 +232,8 @@ func (s *Stats) Export(ctx context.Context, r ExportRecord) {
 		s.mu.Unlock()
 		return
 	}
-	key := pointKey{r.ErrorType, r.ComponentType, r.ServerAddress, r.ServerPort}
-	if r.Outcome == OutcomeOK {
-		if r.Rejected < r.Points {
-			s.lastExportOK, s.lastExportSet = timestamp(r.At), true
-		}
-		key.errorType = ""
-		s.addPoints(key, r.Points-r.Rejected)
-	} else {
-		s.addPoints(key, r.Points)
-	}
-	if r.Rejected > 0 {
-		key.errorType = errorTypeRejected
-		s.addPoints(key, r.Rejected)
+	if addExported(s.exported, r) {
+		s.lastExportOK, s.lastExportSet = timestamp(r.At), true
 	}
 	hist := s.duration
 	s.mu.Unlock()
@@ -247,11 +243,52 @@ func (s *Stats) Export(ctx context.Context, r ExportRecord) {
 	}
 }
 
-// addPoints must be called with s.mu held.
-func (s *Stats) addPoints(k pointKey, n int) {
-	if n > 0 {
-		s.exported[k] += int64(n)
+// addExported adds the items of r to m, the rejected ones and those of a failed request under their
+// error.type, and reports whether the backend accepted at least one.
+func addExported(m map[pointKey]int64, r ExportRecord) (accepted bool) {
+	add := func(k pointKey, n int) {
+		if n > 0 {
+			m[k] += int64(n)
+		}
 	}
+	key := pointKey{r.ErrorType, r.ComponentType, r.ServerAddress, r.ServerPort}
+	if r.Outcome == OutcomeOK {
+		key.errorType = ""
+		add(key, r.Points-r.Rejected)
+	} else {
+		add(key, r.Points)
+	}
+	if r.Rejected > 0 {
+		key.errorType = errorTypeRejected
+		add(key, r.Rejected)
+	}
+	return r.Outcome == OutcomeOK && r.Rejected < r.Points
+}
+
+// EventExport records one events export request of r.Points records, r.Rejected of them rejected.
+// The last success time moves only when the backend accepted at least one record.
+func (s *Stats) EventExport(r ExportRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if addExported(s.logsExported, r) {
+		s.lastEventExportOK, s.lastEventExportOn = timestamp(r.At), true
+	}
+}
+
+// EventQueueBytes records the bytes of the records waiting for export.
+func (s *Stats) EventQueueBytes(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventQueueBytes, s.eventQueueSet = int64(n), true
+}
+
+// RetainEventEndpoint drops the exported records of every events exporter but the one given.
+func (s *Stats) RetainEventEndpoint(componentType, address string, port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.logsExported, func(k pointKey, _ int64) bool {
+		return k.componentType != componentType || k.address != address || k.port != port
+	})
 }
 
 // Retain drops the series of every query and database not in keep, and the interval of every
@@ -486,6 +523,18 @@ func (s *Stats) points(name string) ([]point, bool) {
 	case "otel.sdk.exporter.metric_data_point.exported":
 		for k, v := range s.exported {
 			out = append(out, point{float64(v), exportAttrs(k.errorType, k.componentType, k.address, k.port)})
+		}
+	case "cnpg_otel_event_queue_bytes":
+		if s.eventQueueSet {
+			out = append(out, point{value: float64(s.eventQueueBytes)})
+		}
+	case "otel.sdk.exporter.log.exported":
+		for k, v := range s.logsExported {
+			out = append(out, point{float64(v), exportAttrs(k.errorType, k.componentType, k.address, k.port)})
+		}
+	case "cnpg_otel_last_event_export_success_timestamp_seconds":
+		if s.lastEventExportOn {
+			out = append(out, point{value: s.lastEventExportOK})
 		}
 	default:
 		return nil, false

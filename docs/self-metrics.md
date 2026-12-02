@@ -23,7 +23,10 @@ Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_t
 | `cnpg_otel_event_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of an event query with outcome ok. |
 | `cnpg_otel_event_records_total` | counter | `{record}` | `query`, `database` | Event records put in the queue. |
 | `cnpg_otel_event_records_dropped_total` | counter | `{record}` | `query`, `database`, `reason` | Event rows and records dropped, by reason (outside_window, conversion, duplicate, too_large, queue_full, export). |
+| `cnpg_otel_event_queue_bytes` | gauge | `By` |  | Event records waiting for export, as the sum of their sizes (the length of each body's JSON encoding). |
 | `cnpg_otel_event_overlap_unkept_total` | counter | `{row}` | `query`, `database` | Overlap rows of an event query whose hashes were not kept because the overlap sets were full. |
+| `otel.sdk.exporter.log.exported` | counter | `{log_record}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Event records an export request sent; rejected records count as failed with error.type=rejected. error.type is set only on failure. |
+| `cnpg_otel_last_event_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last events export request with at least one record the backend accepted. |
 | `cnpg_collector_collections_total` | counter |  |  | Total number of times PostgreSQL was accessed for metrics. |
 | `cnpg_collector_collection_errors_total` | counter |  | `collector` | Total errors occurred accessing PostgreSQL for metrics. |
 | `cnpg_collector_last_collection_error` | gauge |  |  | 1 if the last collection ended with error, 0 otherwise. |

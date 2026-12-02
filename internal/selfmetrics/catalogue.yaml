@@ -88,11 +88,27 @@
   description: Event rows and records dropped, by reason (outside_window, conversion, duplicate, too_large, queue_full, export).
   attributes: [query, database, reason]
 - component: engine
+  name: cnpg_otel_event_queue_bytes
+  instrument: gauge
+  unit: By
+  description: Event records waiting for export, as the sum of their sizes (the length of each body's JSON encoding).
+- component: engine
   name: cnpg_otel_event_overlap_unkept_total
   instrument: counter
   unit: "{row}"
   description: Overlap rows of an event query whose hashes were not kept because the overlap sets were full.
   attributes: [query, database]
+- component: engine
+  name: otel.sdk.exporter.log.exported
+  instrument: counter
+  unit: "{log_record}"
+  description: Event records an export request sent; rejected records count as failed with error.type=rejected. error.type is set only on failure.
+  attributes: [error.type, otel.component.type, otel.component.name, server.address, server.port]
+- component: engine
+  name: cnpg_otel_last_event_export_success_timestamp_seconds
+  instrument: gauge
+  unit: s
+  description: Unix time of the last events export request with at least one record the backend accepted.
 - component: export
   name: cnpg_otel_exports_total
   instrument: counter

@@ -38,7 +38,13 @@ var _ = Describe("Catalogue", func() {
 			{"cnpg_otel_event_last_success_timestamp_seconds", "gauge", "s", []string{"query", "database"}},
 			{"cnpg_otel_event_records_total", "counter", "{record}", []string{"query", "database"}},
 			{"cnpg_otel_event_records_dropped_total", "counter", "{record}", []string{"query", "database", "reason"}},
+			{"cnpg_otel_event_queue_bytes", "gauge", "By", nil},
 			{"cnpg_otel_event_overlap_unkept_total", "counter", "{row}", []string{"query", "database"}},
+			{
+				"otel.sdk.exporter.log.exported", "counter", "{log_record}",
+				[]string{"error.type", "otel.component.type", "otel.component.name", "server.address", "server.port"},
+			},
+			{"cnpg_otel_last_event_export_success_timestamp_seconds", "gauge", "s", nil},
 			{"cnpg_otel_exports_total", "counter", "{export}", []string{"outcome"}},
 			{"cnpg_otel_last_export_success_timestamp_seconds", "gauge", "s", nil},
 			{

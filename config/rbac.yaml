@@ -13,7 +13,7 @@ rules:
     resources: [clusters]
     verbs: [get, list, watch]
   - apiGroups: [telemetry.gabrosys.github.io]
-    resources: [telemetryexporters, metricquerysets]
+    resources: [telemetryexporters, metricquerysets, eventquerysets]
     verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [configmaps]

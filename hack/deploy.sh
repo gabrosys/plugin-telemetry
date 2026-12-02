@@ -64,7 +64,8 @@ YAML
 kctl apply --server-side --force-conflicts -k "$root/config/crd"
 # kubectl wait takes no -k, and crd --all would include other operators' CRDs, so the CRDs are named.
 kctl wait --for=condition=Established \
-	crd/metricquerysets.telemetry.gabrosys.github.io crd/telemetryexporters.telemetry.gabrosys.github.io --timeout=60s
+	crd/eventquerysets.telemetry.gabrosys.github.io crd/metricquerysets.telemetry.gabrosys.github.io \
+	crd/telemetryexporters.telemetry.gabrosys.github.io --timeout=60s
 # The admission policies are in place before the plugin starts.
 kctl apply --server-side --force-conflicts -f "$root/config/admission-policy.yaml"
 kctl apply --server-side --force-conflicts -k "$dir"

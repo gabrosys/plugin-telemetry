@@ -51,3 +51,13 @@ spec:
       queries: [pg_settings]
       metrics: [cnpg_pg_settings_setting]
       databases: ["scratch_*"]
+  events:
+    querySets: [audit-events]
+    exportInterval: 10s
+    maxRecordsPerRequest: 1000
+    limits:
+      maxRowsPerRun: 10000
+      maxBytesPerRun: 1048576
+      maxRecordBytes: 65536
+      maxQueuedBytes: 4194304
+      maxOverlapHashes: 50000

@@ -1,0 +1,17 @@
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    exportInterval: 1s
+    maxRecordsPerRequest: 1
+    limits:
+      maxRowsPerRun: 1
+      maxBytesPerRun: 65536
+      maxRecordBytes: 1024
+      maxQueuedBytes: 65536
+      maxOverlapHashes: 0

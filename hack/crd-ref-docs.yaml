@@ -1,6 +1,6 @@
 processor:
   ignoreTypes:
-    - "(MetricQuerySet|TelemetryExporter)List$"
+    - "(EventQuerySet|MetricQuerySet|TelemetryExporter)List$"
   ignoreFields:
     - "\\.status$"
     - "\\.TypeMeta$"

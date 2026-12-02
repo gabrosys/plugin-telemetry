@@ -1,0 +1,13 @@
+# want: maxRecordBytes must not exceed maxBytesPerRun, which is 1048576 when not set
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    limits:
+      maxBytesPerRun: 65536
+      maxRecordBytes: 65537

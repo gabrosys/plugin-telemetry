@@ -1,0 +1,12 @@
+# want: spec.events.limits.maxQueuedBytes in body should be greater than or equal to 65536
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: TelemetryExporter
+metadata:
+  name: default
+  namespace: app
+spec:
+  exporter:
+    endpoint: https://collector:4318
+  events:
+    limits:
+      maxQueuedBytes: 65535

@@ -38,6 +38,7 @@ const (
 	crdDir        = "../../config/crd"
 	exporterCRD   = "telemetry.gabrosys.github.io_telemetryexporters.yaml"
 	querySetCRD   = "telemetry.gabrosys.github.io_metricquerysets.yaml"
+	eventSetCRD   = "telemetry.gabrosys.github.io_eventquerysets.yaml"
 	cnpgQueryData = "../../internal/queries/testdata"
 	wantPrefix    = "# want: "
 )
@@ -130,8 +131,11 @@ func errorStrings(errs field.ErrorList) []string {
 }
 
 func crdFor(kind string) string {
-	if kind == "MetricQuerySet" {
+	switch kind {
+	case "MetricQuerySet":
 		return querySetCRD
+	case "EventQuerySet":
+		return eventSetCRD
 	}
 	Expect(kind).To(Equal("TelemetryExporter"), "no CRD for kind %s", kind)
 
@@ -180,6 +184,7 @@ var _ = Describe("the generated CRDs", func() {
 	It("generates CRDs that are structural and whose CEL rules fit the cost limits", func() {
 		Expect(loadCRD(exporterCRD)).NotTo(BeNil())
 		Expect(loadCRD(querySetCRD)).NotTo(BeNil())
+		Expect(loadCRD(eventSetCRD)).NotTo(BeNil())
 	})
 
 	DescribeTable("accepts every valid fixture",
@@ -291,7 +296,7 @@ var _ = Describe("the generated CRDs", func() {
 	It("every CRD property has a description", func() {
 		files, err := fs.Glob(os.DirFS(crdDir), "telemetry.gabrosys.github.io_*.yaml")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(files).To(ContainElements(exporterCRD, querySetCRD))
+		Expect(files).To(ContainElements(exporterCRD, querySetCRD, eventSetCRD))
 
 		var missing []string
 		for _, name := range files {
@@ -314,6 +319,8 @@ var _ = Describe("the generated CRDs", func() {
 		Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
 		Expect(scheme.Recognizes(v1alpha1.GroupVersion.WithKind("TelemetryExporter"))).To(BeTrue())
 		Expect(scheme.Recognizes(v1alpha1.GroupVersion.WithKind("MetricQuerySetList"))).To(BeTrue())
+		Expect(scheme.Recognizes(v1alpha1.GroupVersion.WithKind("EventQuerySet"))).To(BeTrue())
+		Expect(scheme.Recognizes(v1alpha1.GroupVersion.WithKind("EventQuerySetList"))).To(BeTrue())
 	})
 })
 

@@ -1,0 +1,13 @@
+# want: query names must match ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: events
+  namespace: app
+spec:
+  queries:
+    1bad:
+      query: SELECT ts FROM audit.log WHERE ts >= $1 AND ts < $2
+      timestampColumn: ts
+      interval: 30s
+      tolerance: 5s

@@ -1,4 +1,4 @@
-// Package v1alpha1 holds the TelemetryExporter and MetricQuerySet custom resources.
+// Package v1alpha1 holds the TelemetryExporter, MetricQuerySet and EventQuerySet custom resources.
 //
 // +kubebuilder:object:generate=true
 // +groupName=telemetry.gabrosys.github.io
@@ -30,6 +30,7 @@ func addKnownTypes(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion,
 		&TelemetryExporter{}, &TelemetryExporterList{},
 		&MetricQuerySet{}, &MetricQuerySetList{},
+		&EventQuerySet{}, &EventQuerySetList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 

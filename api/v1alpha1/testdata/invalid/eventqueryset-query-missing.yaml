@@ -1,0 +1,12 @@
+# want: spec.queries.audit_log.query: Required value
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: events
+  namespace: app
+spec:
+  queries:
+    audit_log:
+      timestampColumn: ts
+      interval: 30s
+      tolerance: 5s

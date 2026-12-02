@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
@@ -27,6 +28,7 @@ type configuration struct {
 	result         sources.Result
 	events         sources.EventResult
 	defs           []queries.Definition // in the order of result.Entries
+	eventDefs      []events.Definition  // in the order of events.Entries
 	exporterDigest string               // of the files the exporter reads
 }
 
@@ -50,6 +52,8 @@ type replanner struct {
 	mu        sync.RWMutex            // guards planned and sensitive; whilePlanned holds it while a result is written
 	planned   map[snapshot.Key]string // the fingerprint of each planned job
 	sensitive map[string]bool         // the keys of the queries in force whose source cfg marks sensitive
+
+	windows events.Windows // the window state of each planned event job
 }
 
 func newReplanner(cfg Config, stats *selfmetrics.Stats, store *snapshot.Store, errs *errorLog, update func(planner.Plan)) *replanner {
@@ -138,8 +142,7 @@ func (e *engine) load(ctx context.Context, s settings.Settings, cur *configurati
 		c := *cur
 		next = &c
 	} else {
-		next = r.define(s, res)
-		next.events = events
+		next = r.define(s, res, events)
 	}
 	next.exporterDigest = exporterDigest
 	if err := e.apply(ctx, cur, next); err != nil {
@@ -207,24 +210,25 @@ func Definitions(cfg Config, s settings.Settings, res sources.Result) []queries.
 	return defs
 }
 
-// define builds the configuration of s and res.
-func (r *replanner) define(s settings.Settings, res sources.Result) *configuration {
-	defs := Definitions(r.cfg, s, res)
-	return &configuration{settings: s, result: res, defs: defs}
+// define builds the configuration of s, res and the event queries ev.
+func (r *replanner) define(s settings.Settings, res sources.Result, ev sources.EventResult) *configuration {
+	eventDefs := make([]events.Definition, 0, len(ev.Entries))
+	for _, e := range ev.Entries {
+		opts := queries.Options{Sensitive: r.cfg.Sensitive(e.Source)}
+		eventDefs = append(eventDefs, events.Define(e.Key, e.Query, opts))
+	}
+	return &configuration{settings: s, result: res, events: ev, defs: Definitions(r.cfg, s, res), eventDefs: eventDefs}
 }
 
 // commit logs the warnings of next and makes it the configuration in force.
 func (r *replanner) commit(logger log.Logger, next *configuration) {
 	keys := make([]string, 0, len(next.defs))
 	for i := range next.defs {
-		d, source := &next.defs[i], next.result.Entries[i].Source
-		keys = append(keys, d.Key)
-		for _, w := range d.Warnings {
-			logger.Warning("query definition", "query", d.Key, "source", source, "warning", w)
-		}
-		if d.Disabled != "" {
-			logger.Warning("query disabled", "query", d.Key, "source", source, "reason", d.Disabled)
-		}
+		keys = append(keys, next.defs[i].Key)
+		logDefinition(logger, &next.defs[i], next.result.Entries[i].Source)
+	}
+	for i := range next.eventDefs {
+		logDefinition(logger, &next.eventDefs[i].Definition, next.events.Entries[i].Source)
 	}
 	for _, w := range next.settings.Warnings(keys) {
 		logger.Warning("settings", "warning", w)
@@ -234,6 +238,16 @@ func (r *replanner) commit(logger log.Logger, next *configuration) {
 	r.generation++
 	r.stats.ConfigGeneration(r.generation, next.result.Hash)
 	logger.Info("configuration applied", "generation", r.generation, "hash", next.result.Hash, "queries", len(next.defs))
+}
+
+// logDefinition logs the warnings of d, from source, and why it is disabled.
+func logDefinition(logger log.Logger, d *queries.Definition, source string) {
+	for _, w := range d.Warnings {
+		logger.Warning("query definition", "query", d.Key, "source", source, "warning", w)
+	}
+	if d.Disabled != "" {
+		logger.Warning("query disabled", "query", d.Key, "source", source, "reason", d.Disabled)
+	}
 }
 
 // setFacts records the facts of a round and replans when they changed.
@@ -263,24 +277,25 @@ func (r *replanner) replan(ctx context.Context) {
 	if r.current == nil || r.facts == nil {
 		return
 	}
-	r.publish(ctx, planner.Build(r.current.defs, r.current.settings, *r.facts))
+	c := r.current
+	r.publish(ctx, planner.Build(c.defs, c.settings, *r.facts), planner.BuildEvents(c.eventDefs, c.settings, *r.facts))
 }
 
 // idle drops the configuration in force and hands the scheduler an empty plan.
 func (r *replanner) idle(ctx context.Context) {
 	r.current, r.facts, r.skipped, r.loader, r.events = nil, nil, nil, nil, nil
-	r.publish(ctx, planner.Plan{})
+	r.publish(ctx, planner.Plan{}, planner.Plan{})
 }
 
 // refuse drops the facts in force and hands the scheduler an empty plan; the next good round replans.
 func (r *replanner) refuse(ctx context.Context) {
 	r.facts, r.skipped = nil, nil
-	r.publish(ctx, planner.Plan{})
+	r.publish(ctx, planner.Plan{}, planner.Plan{})
 }
 
 // publish makes p the plan: it drops the snapshot entries, self-metrics and failures p no longer has
-// and hands p to the scheduler.
-func (r *replanner) publish(ctx context.Context, p planner.Plan) {
+// and hands p to the scheduler. It keeps the window state of the event jobs ev keeps and drops the rest.
+func (r *replanner) publish(ctx context.Context, p, ev planner.Plan) {
 	planned := make(map[snapshot.Key]string, len(p.Jobs))
 	keep := make(map[selfmetrics.QueryDatabase]bool, len(p.Jobs))
 	for _, j := range p.Jobs {
@@ -297,12 +312,17 @@ func (r *replanner) publish(ctx context.Context, p planner.Plan) {
 	}
 
 	r.setPlanned(p, planned, sensitive, keep)
+	windows := make(map[events.Key]string, len(ev.Jobs))
+	for _, j := range ev.Jobs {
+		windows[events.Key{Query: j.Query, Database: j.Database}] = j.Fingerprint
+	}
+	r.windows.Plan(windows)
 
 	logger := log.FromContext(ctx)
 	for _, s := range p.Skips {
 		logger.Debug("query not planned", "query", s.Query, "database", s.Database, "reason", s.Reason)
 	}
-	logger.Info("plan updated", "jobs", len(p.Jobs), "skipped", len(p.Skips))
+	logger.Info("plan updated", "jobs", len(p.Jobs), "skipped", len(p.Skips), "eventJobs", len(ev.Jobs), "eventSkipped", len(ev.Skips))
 	r.update(p)
 }
 

@@ -7,9 +7,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 func def(key string, mutate ...func(*queries.Definition)) queries.Definition {
@@ -322,4 +324,81 @@ var _ = Describe("Build with excluded metrics", func() {
 		s.Exclude.Metrics = []string{"*"}
 		Expect(skips(d, s)).To(BeEmpty())
 	})
+})
+
+var _ = Describe("BuildEvents", func() {
+	event := func(q sources.EventQuery) events.Definition {
+		q.Query, q.TimestampColumn, q.Interval, q.Tolerance = "SELECT now() AS ts", "ts", time.Minute, time.Second
+		return events.Define("ev", q, queries.Options{})
+	}
+	metric := func(q sources.EventQuery) queries.Definition {
+		return queries.Define("ev", queries.UserQuery{
+			Query: "SELECT 1", PredicateQuery: q.PredicateQuery, Primary: q.Instances != "all",
+			RunOnServer: q.RunOnServer, TargetDatabases: q.TargetDatabases,
+		}, queries.Options{})
+	}
+
+	It("event instances", func() {
+		for _, instances := range []string{"", "primary"} {
+			d := []events.Definition{event(sources.EventQuery{Instances: instances})}
+			Expect(jobDBs(planner.BuildEvents(d, baseSettings(), facts()))).To(Equal([]string{"ev@postgres"}))
+			replica := facts()
+			replica.InRecovery = true
+			p := planner.BuildEvents(d, baseSettings(), replica)
+			Expect(p.Jobs).To(BeEmpty())
+			Expect(p.Skips).To(Equal([]planner.Skip{{Query: "ev", Reason: planner.ReasonPrimaryOnly}}))
+		}
+
+		d := []events.Definition{event(sources.EventQuery{Instances: "all"})}
+		Expect(jobDBs(planner.BuildEvents(d, baseSettings(), facts()))).To(Equal([]string{"ev@postgres"}))
+		replica := facts()
+		replica.InRecovery = true
+		Expect(jobDBs(planner.BuildEvents(d, baseSettings(), replica))).To(Equal([]string{"ev@postgres"}))
+	})
+
+	DescribeTable("event instances: plans target_databases, runonserver and predicate_query as for a metric query",
+		func(q sources.EventQuery, s settings.Settings, want []string, wantSkips []planner.Skip) {
+			f := facts("app", "apple", "bpp", "postgres")
+			ev := event(q)
+			got := planner.BuildEvents([]events.Definition{ev}, s, f)
+			m := planner.Build([]queries.Definition{metric(q)}, s, f)
+			Expect(jobDBs(got)).To(Equal(want))
+			Expect(jobDBs(m)).To(Equal(want))
+			Expect(got.Skips).To(Equal(wantSkips))
+			Expect(m.Skips).To(Equal(wantSkips))
+			for _, j := range got.Jobs {
+				Expect(j.Event).To(Equal(&ev))
+				Expect(j.Def.Predicate).To(Equal(q.PredicateQuery))
+				Expect(j.Interval).To(Equal(time.Minute))
+				Expect(j.Fingerprint).To(Equal(ev.Fingerprint))
+			}
+		},
+		Entry("default database", sources.EventQuery{}, baseSettings(), []string{"ev@postgres"}, []planner.Skip(nil)),
+		Entry("star", sources.EventQuery{TargetDatabases: []string{"*"}}, baseSettings(),
+			[]string{"ev@app", "ev@apple", "ev@bpp", "ev@postgres"}, []planner.Skip(nil)),
+		Entry("prefix", sources.EventQuery{TargetDatabases: []string{"app*"}}, baseSettings(), []string{"ev@app", "ev@apple"}, []planner.Skip(nil)),
+		Entry("class", sources.EventQuery{TargetDatabases: []string{"[ab]pp"}}, baseSettings(), []string{"ev@app", "ev@bpp"}, []planner.Skip(nil)),
+		Entry("literal absent from facts", sources.EventQuery{TargetDatabases: []string{"ghost"}}, baseSettings(), []string{"ev@ghost"}, []planner.Skip(nil)),
+		Entry("literal and glob without duplicates", sources.EventQuery{TargetDatabases: []string{"app", "app*"}}, baseSettings(),
+			[]string{"ev@app", "ev@apple"}, []planner.Skip(nil)),
+		Entry("glob matching nothing", sources.EventQuery{TargetDatabases: []string{"zz*"}}, baseSettings(),
+			[]string(nil), []planner.Skip{{Query: "ev", Reason: planner.ReasonNoDatabase}}),
+		Entry("excluded databases and maxDatabases", sources.EventQuery{TargetDatabases: []string{"*"}},
+			func() settings.Settings {
+				s := baseSettings()
+				s.Exclude.Databases = []string{"bpp"}
+				s.Limits.MaxDatabases = 2
+				return s
+			}(),
+			[]string{"ev@app", "ev@apple"}, []planner.Skip{
+				{Query: "ev", Database: "bpp", Reason: planner.ReasonExcludedDatabase},
+				{Query: "ev", Database: "postgres", Reason: planner.ReasonMaxDatabases},
+			}),
+		Entry("runonserver matching", sources.EventQuery{RunOnServer: ">=17.0.0"}, baseSettings(), []string{"ev@postgres"}, []planner.Skip(nil)),
+		Entry("runonserver not matching", sources.EventQuery{RunOnServer: "<17.0.0"}, baseSettings(),
+			[]string(nil), []planner.Skip{{Query: "ev", Reason: planner.ReasonRunOnServer}}),
+		Entry("runonserver invalid", sources.EventQuery{RunOnServer: "nope"}, baseSettings(),
+			[]string(nil), []planner.Skip{{Query: "ev", Reason: planner.ReasonDisabled + `invalid runonserver "nope": improper constraint: "nope"`}}),
+		Entry("predicate_query", sources.EventQuery{PredicateQuery: "SELECT true"}, baseSettings(), []string{"ev@postgres"}, []planner.Skip(nil)),
+	)
 })

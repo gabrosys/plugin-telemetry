@@ -35,6 +35,7 @@ import (
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
@@ -334,9 +335,10 @@ func run(cfg func(url string) *memConfig, facts factsFunc) *harness {
 
 // runOptions change what run gives the engine.
 type runOptions struct {
-	env    map[string]string              // what Getenv reads; unset variables are empty
-	getenv func(string) string            // replaces env when set
-	config func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
+	env     map[string]string              // what Getenv reads; unset variables are empty
+	getenv  func(string) string            // replaces env when set
+	config  func(*memConfig) engine.Config // the Config the engine runs on; nil means the memConfig
+	windows func(*events.Windows)          // when set, gets the engine's event window states before it runs
 }
 
 // runWith is run with o.
@@ -368,13 +370,18 @@ func runWith(cfg func(url string) *memConfig, facts factsFunc, o runOptions) *ha
 	if getenv == nil {
 		getenv = func(name string) string { return o.env[name] }
 	}
+	opts := engine.Options{
+		Config: config,
+		Clock:  factsClock{FakeClock: h.clk, h: h},
+		Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
+		Getenv: getenv,
+	}
 	go func() {
-		done <- engine.RunWith(ctx, engine.Options{
-			Config: config,
-			Clock:  factsClock{FakeClock: h.clk, h: h},
-			Rand:   mathrand.New(mathrand.NewPCG(1, 2)), //nolint:gosec // seeded jitter for the test
-			Getenv: getenv,
-		}, gather)
+		if o.windows != nil {
+			done <- engine.RunWithWindows(ctx, opts, gather, o.windows)
+			return
+		}
+		done <- engine.RunWith(ctx, opts, gather)
 	}()
 	h.stopEngine = func() {
 		h.stopOnce.Do(func() {

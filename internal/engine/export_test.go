@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/gabrosys/plugin-telemetry/internal/events"
 	"github.com/gabrosys/plugin-telemetry/internal/executor"
 	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/planner"
@@ -29,6 +30,17 @@ func RunWith(ctx context.Context, o Options, gather func(context.Context, settin
 	if err != nil {
 		return err
 	}
+	e.run(ctx)
+	return nil
+}
+
+// RunWithWindows is RunWith that first hands got the engine's event window states.
+func RunWithWindows(ctx context.Context, o Options, gather func(context.Context, settings.Settings) (planner.Facts, error), got func(*events.Windows)) error {
+	e, err := newEngine(ctx, o, gather)
+	if err != nil {
+		return err
+	}
+	got(&e.plan.windows)
 	e.run(ctx)
 	return nil
 }
@@ -121,7 +133,7 @@ func RecordFromSource(ctx context.Context, cfg Config, source string, res execut
 		return err
 	}
 	e.plan.current = &configuration{result: sources.Result{Entries: []sources.Entry{{Key: res.Job.Query, Source: source}}}}
-	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}})
+	e.plan.publish(ctx, planner.Plan{Jobs: []planner.Job{res.Job}}, planner.Plan{})
 	e.record(ctx, res)
 	return e.mp.Shutdown(ctx)
 }

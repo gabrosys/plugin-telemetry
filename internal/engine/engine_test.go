@@ -865,6 +865,20 @@ func metricRequests(reqs []otlptest.Request) []otlptest.Request {
 }
 
 var _ = Describe("Event query self-metrics", func() {
+	It("event exporter series stop when events are removed", func(ctx SpecContext) {
+		exporterMetrics := []string{
+			"cnpg_otel_event_queue_bytes",
+			"otel.sdk.exporter.log.exported",
+			"cnpg_otel_last_event_export_success_timestamp_seconds",
+		}
+		before, after, err := engine.EventExporterMetricsAfterRemoval(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(before).To(ContainElements(exporterMetrics))
+		for _, name := range exporterMetrics {
+			Expect(after).NotTo(ContainElement(name))
+		}
+	})
+
 	It("event series stop", func() {
 		h := run(func(url string) *memConfig {
 			files := httpFiles()

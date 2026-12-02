@@ -492,3 +492,48 @@ func CountEventBuilds() (count func() (exporters, pipelines, loops int), restore
 	restore = func() { newLogExporter, newEventPipeline, newEventLoop = prevExp, prevPipe, prevLoop }
 	return count, restore
 }
+
+// EventExporterMetricsAfterRemoval sets up events with one accepted events export counted, then sets up settings
+// without events, and returns the metrics one collection of the engine has points for, before and after.
+func EventExporterMetricsAfterRemoval(ctx context.Context) (before, after []string, err error) {
+	e, err := newEngine(ctx, Options{Config: FileConfig("engine.yaml")}, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	ev := settings.DefaultEvents()
+	e.setEvents(ctx, settings.Settings{Events: &ev}, nil, nil)
+	e.stats.EventExport(selfmetrics.ExportRecord{
+		Outcome: selfmetrics.OutcomeOK, At: time.Now(), Points: 1,
+		ComponentType: "otlp_http_log_exporter", ServerAddress: "collector", ServerPort: 4318,
+	})
+	if before, err = collectedNames(ctx, e); err != nil {
+		return nil, nil, errors.Join(err, e.mp.Shutdown(ctx))
+	}
+	e.setEvents(ctx, settings.Settings{}, nil, nil)
+	after, err = collectedNames(ctx, e)
+	return before, after, errors.Join(err, e.mp.Shutdown(ctx))
+}
+
+// collectedNames returns the names of the metrics with points in one collection of e.
+func collectedNames(ctx context.Context, e *engine) ([]string, error) {
+	var rm metricdata.ResourceMetrics
+	if err := e.reader.Collect(ctx, &rm); err != nil {
+		return nil, fmt.Errorf("collect: %w", err)
+	}
+	var names []string
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch d := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				if len(d.DataPoints) > 0 {
+					names = append(names, m.Name)
+				}
+			case metricdata.Gauge[float64]:
+				if len(d.DataPoints) > 0 {
+					names = append(names, m.Name)
+				}
+			}
+		}
+	}
+	return names, nil
+}

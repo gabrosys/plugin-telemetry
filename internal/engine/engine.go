@@ -506,14 +506,15 @@ func eventExport(s settings.Settings) eventExportSpec {
 	}
 }
 
-// setEvents points the event runs at the events export of s, and stops it when s has no events. A new
-// events exporter logExp, nil when it is unchanged, takes a pipeline for res and a new export loop; the
-// queue and its records stay across reloads.
+// setEvents points the event runs at the events export of s, and stops it and drops its series when s
+// has no events. A new events exporter logExp, nil when it is unchanged, takes a pipeline for res and a
+// new export loop; the queue and its records stay across reloads.
 func (e *engine) setEvents(ctx context.Context, s settings.Settings, res *resource.Resource, logExp *export.LogExporter) {
 	ev := s.Events
 	if ev == nil {
 		e.events.Store(nil)
 		stopRun(&e.eventLoop)
+		e.stats.DropEventExport()
 		return
 	}
 	next := &eventSink{limits: ev.Limits}

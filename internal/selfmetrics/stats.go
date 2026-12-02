@@ -292,6 +292,14 @@ func (s *Stats) RetainEventEndpoint(componentType, address string, port int) {
 	})
 }
 
+// DropEventExport drops the series of the events export: its exported records, queue bytes and heartbeat.
+func (s *Stats) DropEventExport() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.logsExported)
+	s.eventQueueSet, s.lastEventExportOn = false, false
+}
+
 // Retain drops the series of every query and database not in keep, and the interval of every
 // query no entry of keep has, so queries and databases that leave the plan stop reporting.
 func (s *Stats) Retain(keep map[QueryDatabase]bool) {

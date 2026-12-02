@@ -68,4 +68,25 @@ var _ = Describe("The event queue's backing array", Serial, func() {
 		Expect(q.held()).To(BeNumerically("<=", 10000*slot))
 		runtime.KeepAlive(q)
 	})
+
+	It("compacts its sent slots before it refuses a record", func() {
+		const slot = int(unsafe.Sizeof(EventRecord{}))
+		records := func(n, size int) []EventRecord {
+			recs := make([]EventRecord, n)
+			for i := range recs {
+				recs[i].Size = size
+			}
+			return recs
+		}
+		q := NewEventQueue(10000*slot, selfmetrics.NewStats())
+		Expect(q.Enqueue(records(8000, slot))).To(BeTrue())
+		Expect(q.Enqueue(records(1000, slot))).To(BeTrue())
+		// 5000 queued, 4000 sent and 1000 spare slots; compacted, 5000 queued and 1250 spare.
+		q.remove(4000)
+		Expect(q.held()).To(Equal(10000 * slot))
+
+		Expect(q.Enqueue(records(1, 3752*slot))).To(BeFalse())
+		Expect(q.Enqueue(records(1, 3751*slot))).To(BeTrue())
+		Expect(q.held()).To(Equal(10000 * slot))
+	})
 })

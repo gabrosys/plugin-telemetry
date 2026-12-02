@@ -118,16 +118,15 @@ func (q *EventQueue) Enqueue(recs []EventRecord) bool {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	// The unused slots the array has after the append, which realloc leaves as max(len(recs), queued/4) − len(recs).
-	unused := cap(q.recs) - len(q.recs) + q.sent - len(recs)
-	if len(q.recs)+len(recs) > cap(q.recs) {
-		unused = max(len(recs), (len(q.recs)-q.sent)/4) - len(recs)
-	}
-	if q.bytes+n+unused*slotSize > q.maxBytes {
-		return false
-	}
-	if len(q.recs)+len(recs) > cap(q.recs) {
+	// The unused slots after the append: the spare and sent ones in place, max(len(recs), queued/4) − len(recs) after realloc.
+	inPlace := cap(q.recs) - len(q.recs) + q.sent - len(recs)
+	moved := max(len(recs), (len(q.recs)-q.sent)/4) - len(recs)
+	switch {
+	case len(q.recs)+len(recs) <= cap(q.recs) && q.bytes+n+inPlace*slotSize <= q.maxBytes:
+	case q.bytes+n+moved*slotSize <= q.maxBytes:
 		q.realloc(len(recs))
+	default:
+		return false
 	}
 	q.recs = append(q.recs, recs...)
 	q.bytes += n

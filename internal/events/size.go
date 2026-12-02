@@ -8,7 +8,7 @@ import (
 
 // Costs added to the body's JSON length, which cover the memory a queued record holds.
 const (
-	recordCost = 832 // the record, and its spare slot in the queue
+	recordCost = 832 // the record, in its slot of the queue
 	valueCost  = 96  // the slot of each map entry and list element, and its allocation's rounding
 )
 

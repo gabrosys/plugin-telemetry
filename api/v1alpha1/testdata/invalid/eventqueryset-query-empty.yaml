@@ -1,0 +1,13 @@
+# want: spec.queries.audit_log.query in body should be at least 1 chars long
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: events
+  namespace: app
+spec:
+  queries:
+    audit_log:
+      query: ""
+      timestampColumn: ts
+      interval: 30s
+      tolerance: 5s

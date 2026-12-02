@@ -39,9 +39,13 @@ type EventQuerySetSpec struct {
 // EventQuery is a query that reads the rows of a time window and sends each row as an event.
 type EventQuery struct {
 	// Query is the SQL to run, with $1 as the window's lower bound and $2 as its upper bound, both timestamptz.
+	//
+	// +kubebuilder:validation:MinLength=1
 	Query string `json:"query"`
 
 	// TimestampColumn is the timestamptz result column that holds each row's event time.
+	//
+	// +kubebuilder:validation:MinLength=1
 	TimestampColumn string `json:"timestampColumn"`
 
 	// Interval is how often the query runs, such as 30s. At least 1s.

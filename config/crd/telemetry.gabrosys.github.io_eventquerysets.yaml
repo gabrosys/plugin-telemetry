@@ -81,6 +81,7 @@ spec:
                     query:
                       description: Query is the SQL to run, with $1 as the window's
                         lower bound and $2 as its upper bound, both timestamptz.
+                      minLength: 1
                       type: string
                     runonserver:
                       description: RunOnServer is a semantic version range of PostgreSQL
@@ -96,6 +97,7 @@ spec:
                     timestampColumn:
                       description: TimestampColumn is the timestamptz result column
                         that holds each row's event time.
+                      minLength: 1
                       type: string
                     tolerance:
                       description: Tolerance is how far back each run re-reads before

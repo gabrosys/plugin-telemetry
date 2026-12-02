@@ -64,8 +64,8 @@ _Appears in:_
 
 | Field | Description | Validation |
 | --- | --- | --- |
-| `query` _string_ | Query is the SQL to run, with $1 as the window's lower bound and $2 as its upper bound, both timestamptz. |  |
-| `timestampColumn` _string_ | TimestampColumn is the timestamptz result column that holds each row's event time. |  |
+| `query` _string_ | Query is the SQL to run, with $1 as the window's lower bound and $2 as its upper bound, both timestamptz. | MinLength: 1 <br /> |
+| `timestampColumn` _string_ | TimestampColumn is the timestamptz result column that holds each row's event time. | MinLength: 1 <br /> |
 | `interval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Interval is how often the query runs, such as 30s. At least 1s. | MaxLength: 32 <br />Type: string <br /> |
 | `tolerance` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Tolerance is how far back each run re-reads before the previous run's upper bound. From 0s to 1h. | MaxLength: 32 <br />Type: string <br /> |
 | `instances` _string_ | Instances is primary, to run the query on the primary only, or all. The default is primary. | Enum: [primary all] <br />Optional: \{\} <br /> |

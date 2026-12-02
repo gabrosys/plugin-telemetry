@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
@@ -29,6 +30,7 @@ import (
 	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/internal/version"
+	testfixture "github.com/gabrosys/plugin-telemetry/test/fixture"
 	"github.com/gabrosys/plugin-telemetry/test/otlptest"
 )
 
@@ -922,5 +924,56 @@ var _ = Describe("Event query self-metrics", func() {
 		for _, req := range h.requests() {
 			Expect(req.Logs).To(BeNil())
 		}
+		got := exportShape(metricRequests(h.requests()))
+		Expect(string(got)).To(Equal(string(testfixture.Golden(GinkgoTB(), "testdata", "no-events.golden.txt", got))))
 	})
 })
+
+// exportShape returns one line per resource attribute key set, scope, and metric with its type and the
+// attribute keys of one of its points in reqs, sorted and without duplicates.
+func exportShape(reqs []otlptest.Request) []byte {
+	keys := func(kvs []*commonpb.KeyValue) string {
+		out := make([]string, 0, len(kvs))
+		for _, kv := range kvs {
+			out = append(out, kv.GetKey())
+		}
+		slices.Sort(out)
+		return "{" + strings.Join(out, ",") + "}"
+	}
+	seen := map[string]bool{}
+	for _, req := range reqs {
+		for _, rm := range req.Metrics.GetResourceMetrics() {
+			seen["resource "+keys(rm.GetResource().GetAttributes())] = true
+			for _, sm := range rm.GetScopeMetrics() {
+				seen["scope "+sm.GetScope().GetName()] = true
+				for _, m := range sm.GetMetrics() {
+					var kind string
+					var attrs [][]*commonpb.KeyValue
+					switch {
+					case m.GetGauge() != nil:
+						kind = "gauge"
+						for _, dp := range m.GetGauge().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					case m.GetSum() != nil:
+						kind = "sum"
+						for _, dp := range m.GetSum().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					case m.GetHistogram() != nil:
+						kind = "histogram"
+						for _, dp := range m.GetHistogram().GetDataPoints() {
+							attrs = append(attrs, dp.GetAttributes())
+						}
+					default:
+						kind = "other"
+					}
+					for _, a := range attrs {
+						seen[m.GetName()+" "+kind+" "+keys(a)] = true
+					}
+				}
+			}
+		}
+	}
+	return []byte(strings.Join(slices.Sorted(maps.Keys(seen)), "\n") + "\n")
+}

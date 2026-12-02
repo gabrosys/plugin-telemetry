@@ -49,6 +49,27 @@ func RunWithWindows(ctx context.Context, o Options, gather func(context.Context,
 	return nil
 }
 
+// RunWithQueue is RunWith that first hands got a function that returns the engine's current events sink,
+// nil without one, and a function that queues records through that sink and reports whether it took them.
+func RunWithQueue(
+	ctx context.Context, o Options, gather func(context.Context, settings.Settings) (planner.Facts, error),
+	got func(current func() (sink any, enqueue func([]events.Record) bool)),
+) error {
+	e, err := newEngine(ctx, o, gather)
+	if err != nil {
+		return err
+	}
+	got(func() (any, func([]events.Record) bool) {
+		sink := e.events.Load()
+		if sink == nil || sink.pipeline == nil {
+			return nil, func([]events.Record) bool { return false }
+		}
+		return sink, runQueue{ctx: ctx, sink: sink}.Enqueue
+	})
+	e.run(ctx)
+	return nil
+}
+
 // Discard is an events.Queue that takes every record and drops it.
 type Discard struct{}
 

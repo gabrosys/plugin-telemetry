@@ -310,7 +310,8 @@ var _ = Describe("Event run", func() {
 			'{"k":[1,"x",null],"big":9007199254740993}'::jsonb AS jsonb, '\x0102'::bytea AS bytea,
 			'{1,2}'::int[] AS int_array, '{{1,2},{3,4}}'::int[][] AS int_matrix, '{a,NULL}'::text[] AS text_array,
 			NULL::text AS null, $2::timestamptz - interval '1 second' AS ts WHERE $1::timestamptz < $2`)
-		Expect(r.run(ctx).Outcome).To(Equal(selfmetrics.OutcomeOK))
+		res := r.run(ctx)
+		Expect(res.Outcome).To(Equal(selfmetrics.OutcomeOK))
 		recs := r.queue.take()
 		Expect(recs).To(HaveLen(1))
 		b := body(recs[0])
@@ -342,6 +343,7 @@ var _ = Describe("Event run", func() {
 		))
 		Expect(recs[0].Record.EventName()).To(Equal("ev"))
 		Expect(recs[0].Record.Timestamp()).To(BeTemporally("==", r.state().Upper.Add(-time.Second)))
+		Expect(recs[0].Record.ObservedTimestamp()).To(BeTemporally("==", res.Started))
 	})
 
 	It("invalid UTF-8", func(ctx SpecContext) {

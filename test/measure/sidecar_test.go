@@ -91,7 +91,7 @@ var _ = Describe("the sidecar with CNPG's default queries", Ordered, func() {
 		Expect(ok).To(BeTrue(), "cnpg_otel_series")
 
 		m := sidecarMeasurement{
-			CNPGVersion: env.CNPGVersion, Series: series.Value, SkippedRuns: counterDelta(lines, "cnpg_otel_query_runs_total", "skipped"), Samples: len(readings),
+			CNPGVersion: env.CNPGVersion, Series: series.Value, SkippedRuns: counterDelta(lines, "cnpg_otel_query_runs_total", map[string]string{"outcome": "skipped"}), Samples: len(readings),
 			RestartsBefore: before, RestartsAfter: framework.SidecarRestarts(&pod),
 		}
 		var cpuSum uint64

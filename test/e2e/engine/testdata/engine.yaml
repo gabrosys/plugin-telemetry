@@ -20,5 +20,9 @@ sources:
 exporter:
   endpoint: {{ printf "%q" .Endpoint }}
   interval: 5s
+events:
+  sources:
+    - events.yaml
+  endpoint: {{ printf "%q" .LogsEndpoint }}
 resourceAttributes:
   e2e.suite: engine

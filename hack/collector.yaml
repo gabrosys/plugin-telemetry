@@ -30,6 +30,10 @@ data:
         path: /data/metrics.jsonl
         format: json
         append: true
+      file/logs:
+        path: /data/logs.jsonl
+        format: json
+        append: true
       debug:
         verbosity: basic
 
@@ -39,6 +43,10 @@ data:
           receivers: [otlp]
           processors: [memory_limiter]
           exporters: [file, debug]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [file/logs, debug]
 ---
 apiVersion: apps/v1
 kind: Deployment

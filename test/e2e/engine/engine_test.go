@@ -281,6 +281,8 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 		AddReportEntry("up 1 after start", time.Since(started))
 	}, SpecTimeout(2*time.Minute))
 
+	itExportsEvents()
+
 	It("exports the self-metrics that need no failure", func(ctx SpecContext) {
 		var want []string
 		for _, m := range selfmetrics.ByComponent(selfmetrics.ComponentEngine) {

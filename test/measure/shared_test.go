@@ -22,10 +22,10 @@ import (
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 )
 
-// counterDelta sums, over the series of counter with the given outcome, the last value minus the first.
-func counterDelta(lines []otlp.Line, counter, outcome string) float64 {
+// counterDelta sums, over the series of counter whose attributes include want, the last value minus the first.
+func counterDelta(lines []otlp.Line, counter string, want map[string]string) float64 {
 	first, last := map[string]float64{}, map[string]float64{}
-	for _, p := range otlp.Matching(otlp.Points(lines, counter), map[string]string{"outcome": outcome}) {
+	for _, p := range otlp.Matching(otlp.Points(lines, counter), want) {
 		key := fmt.Sprint(p.Attrs)
 		if _, ok := first[key]; !ok {
 			first[key] = p.Value

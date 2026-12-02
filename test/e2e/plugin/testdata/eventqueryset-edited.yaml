@@ -1,0 +1,13 @@
+apiVersion: telemetry.gabrosys.github.io/v1alpha1
+kind: EventQuerySet
+metadata:
+  name: e2e-events
+spec:
+  queries:
+    e2e_tick:
+      # One row per run, stamped just below the window's upper bound.
+      query: SELECT ts, 'two' AS version FROM (SELECT $2::timestamptz - interval '1 millisecond' AS ts) AS w WHERE ts >= $1
+      timestampColumn: ts
+      interval: 5s
+      tolerance: 0s
+      name: e2e.tick

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -215,6 +216,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 	var (
 		samples []queries.Sample
 		records []events.Record
+		drops   []string
 		failed  []string
 	)
 	for _, st := range c.statuses() {
@@ -245,6 +247,9 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 		res := exec.RunEvent(ctx, job, &windows, c.settings.Events.Limits)
 		if res.Event != nil {
 			records = append(records, res.Event.Records...)
+			if l := dropLine(res.Event.Dropped); l != "" {
+				drops = append(drops, job.Query+" "+job.Database+" dropped "+l)
+			}
 		}
 		if res.Outcome != selfmetrics.OutcomeOK {
 			msg := string(res.Outcome)
@@ -260,7 +265,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 		b.WriteString(l + "\n")
 	}
 	b.WriteString("# events\n")
-	for _, l := range formatRecords(records) {
+	for _, l := range slices.Concat(formatRecords(records), drops) {
 		b.WriteString(l + "\n")
 	}
 	b.WriteString("# skipped\n")
@@ -331,6 +336,17 @@ func formatSamples(samples []queries.Sample) []string {
 	return out
 }
 
+// dropLine renders the non-zero counts of dropped as reason=count, sorted by reason; "" when none.
+func dropLine(dropped map[events.DropReason]int) string {
+	var parts []string
+	for _, reason := range slices.Sorted(maps.Keys(dropped)) {
+		if n := dropped[reason]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s=%d", reason, n))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
 // formatRecords renders records as `event_name{attribute="value"} timestamp body` lines sorted by event
 // name and attributes, in run order within each; the body is its OpenTelemetry JSON form.
 func formatRecords(records []events.Record) []string {
@@ -398,8 +414,10 @@ func printConfig(ctx context.Context, w io.Writer, open func(context.Context) (e
 		pool.Close()
 		b.WriteString("# plan\n")
 		b.WriteString(livePlan(planner.Build(c.defs, c.settings, facts)))
-		b.WriteString("# event plan\n")
-		b.WriteString(livePlan(planner.BuildEvents(c.eventDefs, c.settings, facts)))
+		if c.settings.Events != nil {
+			b.WriteString("# event plan\n")
+			b.WriteString(livePlan(planner.BuildEvents(c.eventDefs, c.settings, facts)))
+		}
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return fmt.Errorf("write configuration: %w", err)

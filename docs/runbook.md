@@ -379,7 +379,7 @@ A TelemetryExporter lists at most 16 sets, each with at most 128 queries. When a
 
 The events go to the collector that `spec.exporter` names, with the same protocol, TLS, headers and compression as the metrics. Over `http/protobuf` the sidecar appends `/v1/logs` to the base URL. In the `envFrom` ConfigMap or Secret, an `OTEL_EXPORTER_OTLP_LOGS_*` key wins over its generic `OTEL_EXPORTER_OTLP_*` form for events, and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is used as is. `OTEL_EXPORTER_OTLP_METRICS_*` keys don't apply to events. `spec.events` also sets how often the queue is exported (`exportInterval`, 10 s by default), the records per request (`maxRecordsPerRequest`, 1000 by default) and the limits below. Every field is in [crd-reference.md](crd-reference.md).
 
-Check the configuration, then run each event query once. `test` runs it as a first run and prints its records.
+Check the configuration, then run each event query once. `test` runs it as a first run and prints its records. A run that dropped rows also prints a line such as `new_sessions postgres dropped outside_window=3`, with the count for each reason from the table below.
 
 ```bash
 kubectl exec $CLUSTER-1 -n $NS -c otel-metrics -- /plugin-telemetry instance validate; echo "exit $?"

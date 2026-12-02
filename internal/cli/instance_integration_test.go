@@ -57,6 +57,11 @@ old_server:
   interval: 1m
   tolerance: 0s
   runonserver: "<10.0.0"
+outside:
+  query: SELECT ts, msg FROM cli_events WHERE msg <> 'in' AND $1::timestamptz < $2
+  timestampColumn: ts
+  interval: 1m
+  tolerance: 5s
 no_database:
   query: SELECT now() AS ts
   timestampColumn: ts
@@ -107,7 +112,9 @@ events:
 		Expect(found).To(BeTrue(), out)
 		records, _, _ := strings.Cut(rest, "#")
 		Expect(strings.Split(strings.TrimSuffix(records, "\n"), "\n")).To(ConsistOf(
+			"outside postgres dropped outside_window=2",
 			MatchRegexp(`^cli\.recent\{db\.namespace="postgres"\} \d{4}-\d\d-\d\dT[0-9:.]+Z \{"msg":"in","ts":"[^"]+Z"\}$`)))
+		Expect(out).NotTo(ContainSubstring("recent postgres dropped"))
 		Expect(out).To(ContainSubstring("event old_server: runonserver\n"))
 		Expect(out).To(ContainSubstring("event no_database: no matching database\n"))
 		_, errs, _ := strings.Cut(out, "# errors\n")
@@ -120,9 +127,24 @@ events:
 		Expect(out).To(ContainSubstring("ok " + filepath.Join(filepath.Dir(config), "events.yaml") + "\n"))
 		_, plan, found := strings.Cut(out, "# event plan\n")
 		Expect(found).To(BeTrue(), out)
-		Expect(plan).To(Equal("job recent postgres group= interval=1m0s\n" +
+		Expect(plan).To(Equal("job outside postgres group= interval=1m0s\n" +
+			"job recent postgres group= interval=1m0s\n" +
 			"skipped no_database: no matching database\n" +
 			"skipped old_server: runonserver\n"))
+	}, NodeTimeout(time.Minute))
+
+	It("prints no event plan without events", func(ctx SpecContext) {
+		raw, err := os.ReadFile(config) //nolint:gosec // the spec wrote this path
+		Expect(err).NotTo(HaveOccurred())
+		head, _, found := strings.Cut(string(raw), "events:\n")
+		Expect(found).To(BeTrue())
+		noEvents := filepath.Join(filepath.Dir(config), "no-events.yaml")
+		Expect(os.WriteFile(noEvents, []byte(head), 0o600)).To(Succeed())
+
+		out, err := execute(ctx, "instance", "print-config", "--config", noEvents)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("# plan\n"))
+		Expect(out).NotTo(ContainSubstring("# event plan"))
 	}, NodeTimeout(time.Minute))
 
 	It("prints the plan from live facts", func(ctx SpecContext) {

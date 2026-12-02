@@ -1,0 +1,81 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
+  postUpdateOptions: ['gomodTidy'],
+  customManagers: [
+    {
+      // Tool versions under a "# renovate:" comment.
+      customType: 'regex',
+      managerFilePatterns: ['/(^|/)Makefile$/'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[A-Z0-9_]+ [?:]= (?<currentValue>\\S+)',
+      ],
+    },
+    {
+      // Images pinned by tag and digest.
+      customType: 'regex',
+      managerFilePatterns: ['/(^|/)Makefile$/'],
+      matchStrings: [
+        '[A-Z0-9_]+_IMAGE := (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+      ],
+      datasourceTemplate: 'docker',
+    },
+  ],
+  packageRules: [
+    {
+      // Propose updates to the go directive, together with the build image.
+      matchManagers: ['gomod'],
+      matchDepNames: ['go'],
+      matchDepTypes: ['golang'],
+      rangeStrategy: 'bump',
+    },
+    {
+      groupName: 'go',
+      matchDepNames: ['go', 'golang'],
+    },
+    {
+      groupName: 'kubernetes',
+      matchPackageNames: ['k8s.io/**', 'sigs.k8s.io/controller-runtime'],
+    },
+    {
+      groupName: 'kubernetes tools',
+      matchPackageNames: ['kubernetes/kubernetes', 'kindest/node', 'kubernetes-sigs/kind'],
+    },
+    {
+      // Newer versions need the k8s.io modules at v0.38.
+      matchPackageNames: [
+        'k8s.io/kube-openapi',
+        'k8s.io/utils',
+        'github.com/cloudnative-pg/barman-cloud',
+        'github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring',
+      ],
+      enabled: false,
+    },
+    {
+      // actionlint v1.7.12 rejects the ubuntu-26.04 runner label.
+      matchDatasources: ['github-runners'],
+      enabled: false,
+    },
+    {
+      // A new CNPG minor changes the supported versions: update it by hand.
+      matchPackageNames: ['cloudnative-pg/cloudnative-pg', 'github.com/cloudnative-pg/api'],
+      matchUpdateTypes: ['minor', 'major'],
+      enabled: false,
+    },
+    {
+      // The operand images follow the PostgreSQL majors the project targets.
+      matchPackageNames: ['ghcr.io/cloudnative-pg/postgresql'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    },
+    {
+      matchPackageNames: [
+        'cloudnative-pg/cloudnative-pg',
+        'cert-manager/cert-manager',
+        'kubernetes/kubernetes',
+        'kubernetes-sigs/kind',
+      ],
+      prBodyNotes: ['README.md and docs/runbook.md may name this version: update them in this PR.'],
+    },
+  ],
+}

@@ -12,15 +12,24 @@ LDFLAGS := -s -w -X $(MODULE)/internal/version.Version=$(VERSION)
 GOOS := $(shell $(GO) env GOOS)
 GOARCH := $(shell $(GO) env GOARCH)
 
+# renovate: datasource=github-releases depName=golangci/golangci-lint
 GOLANGCI_LINT_VERSION := v2.15.0
+# renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK_VERSION := v1.9.0
+# renovate: datasource=go depName=sigs.k8s.io/controller-tools
 CONTROLLER_GEN_VERSION := v0.23.0
+# renovate: datasource=go depName=github.com/elastic/crd-ref-docs
 CRD_REF_DOCS_VERSION := v0.3.0
 # v1.7.12 rejects the ubuntu-26.04 runner label, so the workflows stay on ubuntu-24.04.
+# renovate: datasource=go depName=github.com/rhysd/actionlint
 ACTIONLINT_VERSION := v1.7.12
+# renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION := v0.33.0
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
 KUBECTL_VERSION := v1.37.2
+# renovate: datasource=github-releases depName=cert-manager/cert-manager
 CERT_MANAGER_VERSION := v1.21.3
+# renovate: datasource=github-releases depName=cert-manager/cmctl
 CMCTL_VERSION := v2.6.2
 KIND_NODE_IMAGE := kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
@@ -31,6 +40,7 @@ KUBECTL := $(BIN)/kubectl-$(KUBECTL_VERSION)
 CMCTL := $(BIN)/cmctl-$(CMCTL_VERSION)
 
 KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
+# renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg
 CNPG_VERSION ?= v1.30.2
 # PostgreSQL major of the operand image: 18 or 19. CNPG 1.30 supports 15 to 18, so 19 needs CNPG_VERSION=main.
 PG_MAJOR ?= 18

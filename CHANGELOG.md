@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.0...v0.7.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** update gcr.io/distroless/static-debian13:nonroot docker digest to 8ce6dd8 ([#21](https://github.com/gabrosys/plugin-telemetry/issues/21)) ([14cb415](https://github.com/gabrosys/plugin-telemetry/commit/14cb41581f290f9fe76e481b38df8afecc277b78))
+* **deps:** update golang:1.27.4-trixie docker digest to 0265811 ([#22](https://github.com/gabrosys/plugin-telemetry/issues/22)) ([00e41d9](https://github.com/gabrosys/plugin-telemetry/commit/00e41d937b13ad48fb726c650131b2af6ad88907))
+
 ## [0.7.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.6.0...v0.7.0) (2026-12-02)
 
 

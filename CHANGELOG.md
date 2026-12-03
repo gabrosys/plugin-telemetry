@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.1...v0.7.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** update google.golang.org/genproto/googleapis/rpc digest to 22e8acf ([#25](https://github.com/gabrosys/plugin-telemetry/issues/25)) ([6d70f2a](https://github.com/gabrosys/plugin-telemetry/commit/6d70f2ac81b2230ec6d822bc031442d03656c496))
+
 ## [0.7.1](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.0...v0.7.1) (2026-12-03)
 
 

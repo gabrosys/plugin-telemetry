@@ -1,6 +1,8 @@
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
+  // Go module updates commit as fix(deps), so release-please cuts a release.
+  semanticCommits: 'enabled',
   postUpdateOptions: ['gomodTidy'],
   customManagers: [
     {

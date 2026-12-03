@@ -36,6 +36,11 @@
       matchDepNames: ['go', 'golang'],
     },
     {
+      // The Go version and the Dockerfile images ship in the release image.
+      matchDepNames: ['go', 'golang', 'gcr.io/distroless/static-debian13'],
+      semanticCommitType: 'fix',
+    },
+    {
       groupName: 'kubernetes',
       matchPackageNames: ['k8s.io/**', 'sigs.k8s.io/controller-runtime'],
     },

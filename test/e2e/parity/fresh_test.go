@@ -43,10 +43,10 @@ func gaugeOf(name string, points ...*metricpb.NumberDataPoint) *metricpb.Metric 
 func exportLine(at time.Time, qs ...query) otlp.Line {
 	metrics := []*metricpb.Metric{gaugeOf(otlp.ConfigInfo, gaugePoint(at, 1, nil))}
 	for _, q := range qs {
-		metrics = append(metrics, gaugeOf("cnpg_otel_query_interval_seconds",
+		metrics = append(metrics, gaugeOf("pgotlp_query_interval_seconds",
 			gaugePoint(at, q.interval.Seconds(), map[string]string{"query": q.name})))
 		if q.ok {
-			metrics = append(metrics, gaugeOf("cnpg_otel_query_last_success_timestamp_seconds",
+			metrics = append(metrics, gaugeOf("pgotlp_query_last_success_timestamp_seconds",
 				gaugePoint(at, float64(q.success.UnixNano())/1e9, map[string]string{"query": q.name, "database": "postgres"})))
 		}
 	}

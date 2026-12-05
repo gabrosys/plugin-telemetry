@@ -4,29 +4,29 @@
 
 Metrics the sidecar in each instance Pod reports about itself. The sidecar also exports the Go runtime metrics of `go.opentelemetry.io/contrib/instrumentation/runtime` (`go.memory.*`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`), which this table does not list.
 
-Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_timestamp` and its cache metrics `cnpg_cache_hits` and `cnpg_cache_miss`, which describe its 30 s query cache; `cnpg_otel_query_runs_total` and `cnpg_otel_query_last_success_timestamp_seconds` cover the same ground per query. CNPG's `process_*` metrics have no counterpart. In place of its `go_*` metrics, the sidecar exports its own Go runtime metrics under their OpenTelemetry names (`go.*`). The sidecar's sessions show in `pg_stat_activity` with `application_name` `cnpg_otel_engine`.
+Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_timestamp` and its cache metrics `cnpg_cache_hits` and `cnpg_cache_miss`, which describe its 30 s query cache; `pgotlp_query_runs_total` and `pgotlp_query_last_success_timestamp_seconds` cover the same ground per query. CNPG's `process_*` metrics have no counterpart. In place of its `go_*` metrics, the sidecar exports its own Go runtime metrics under their OpenTelemetry names (`go.*`). The sidecar's sessions show in `pg_stat_activity` with `application_name` `pgotlp`.
 
 | Name | Instrument | Unit | Attributes | Description |
 |---|---|---|---|---|
-| `cnpg_otel_query_runs_total` | counter | `{run}` | `query`, `database`, `outcome` | Query runs by outcome (ok, error, timeout, skipped, capped, denied). |
-| `cnpg_otel_query_last_duration_seconds` | gauge | `s` | `query`, `database` | Duration of the last run of a query. |
-| `cnpg_otel_query_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of a query with outcome ok, zero rows included. |
-| `cnpg_otel_query_interval_seconds` | gauge | `s` | `query` | Effective run interval of a query. |
-| `cnpg_otel_query_capped_series` | gauge | `{series}` | `query`, `database` | Series a capped query would have produced in its last run. |
-| `cnpg_otel_query_dropped_series_total` | counter | `{series}` | `query`, `database`, `reason` | Series dropped from a query, by reason (conversion, label, label_too_long, duplicate). |
-| `cnpg_otel_series` | gauge | `{series}` |  | Series currently held in the snapshot for export. The built-ins computed from the Cluster and the facts round are not counted. |
-| `cnpg_otel_config_loads_total` | counter | `{load}` | `source`, `outcome` | Configuration loads by source and outcome (ok, error, denied). |
-| `cnpg_otel_config_duplicate_queries_total` | counter | `{query}` | `source` | Duplicate query names found while loading a source. |
-| `cnpg_otel_config_info` | gauge |  | `generation`, `hash` | Always 1; the active configuration generation and hash are attributes. |
-| `cnpg_otel_check` | gauge |  | `check` | 1 if a live check holds, 0 otherwise, from the last facts round that reached PostgreSQL (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the sidecar's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the sidecar then runs no query. |
-| `cnpg_otel_event_runs_total` | counter | `{run}` | `query`, `database`, `outcome` | Event query runs by outcome (ok, error, timeout, skipped, capped, denied). |
-| `cnpg_otel_event_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of an event query with outcome ok. |
-| `cnpg_otel_event_records_total` | counter | `{record}` | `query`, `database` | Event records put in the queue. |
-| `cnpg_otel_event_records_dropped_total` | counter | `{record}` | `query`, `database`, `reason` | Event rows and records dropped, by reason (outside_window, conversion, duplicate, too_large, queue_full, export). |
-| `cnpg_otel_event_queue_bytes` | gauge | `By` |  | Event records waiting for export, as the sum of their sizes (each body's JSON length plus the memory the record holds beyond it) and of the queue's unused slots. |
-| `cnpg_otel_event_overlap_unkept_total` | counter | `{row}` | `query`, `database` | Overlap rows of an event query whose hashes were not kept because the overlap sets were full. |
+| `pgotlp_query_runs_total` | counter | `{run}` | `query`, `database`, `outcome` | Query runs by outcome (ok, error, timeout, skipped, capped, denied). |
+| `pgotlp_query_last_duration_seconds` | gauge | `s` | `query`, `database` | Duration of the last run of a query. |
+| `pgotlp_query_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of a query with outcome ok, zero rows included. |
+| `pgotlp_query_interval_seconds` | gauge | `s` | `query` | Effective run interval of a query. |
+| `pgotlp_query_capped_series` | gauge | `{series}` | `query`, `database` | Series a capped query would have produced in its last run. |
+| `pgotlp_query_dropped_series_total` | counter | `{series}` | `query`, `database`, `reason` | Series dropped from a query, by reason (conversion, label, label_too_long, duplicate, series_total). Samples of the Extra hook count under query "extra". |
+| `pgotlp_series` | gauge | `{series}` |  | Series currently held in the snapshot for export. Samples of the Extra hook are not counted, though they count against limits.maxSeriesTotal. |
+| `pgotlp_config_loads_total` | counter | `{load}` | `source`, `outcome` | Configuration loads by source and outcome (ok, error, denied). |
+| `pgotlp_config_duplicate_queries_total` | counter | `{query}` | `source` | Duplicate query names found while loading a source. |
+| `pgotlp_config_info` | gauge |  | `generation`, `hash` | Always 1; the active configuration generation and hash are attributes. |
+| `pgotlp_check` | gauge |  | `check` | 1 if a live check holds, 0 otherwise, from the last facts round that reached PostgreSQL (pg_monitor, read_only, track_io_timing, track_wal_io_timing, track_functions, superuser). read_only checks the engine's transactions, so it is 1 while they run read-only (transaction_read_only=on). superuser is 1 while the session role is a superuser; the engine then runs no query. |
+| `pgotlp_event_runs_total` | counter | `{run}` | `query`, `database`, `outcome` | Event query runs by outcome (ok, error, timeout, skipped, capped, denied). |
+| `pgotlp_event_last_success_timestamp_seconds` | gauge | `s` | `query`, `database` | Unix time of the last run of an event query with outcome ok. |
+| `pgotlp_event_records_total` | counter | `{record}` | `query`, `database` | Event records put in the queue. |
+| `pgotlp_event_records_dropped_total` | counter | `{record}` | `query`, `database`, `reason` | Event rows and records dropped, by reason (outside_window, conversion, duplicate, too_large, queue_full, export). |
+| `pgotlp_event_queue_bytes` | gauge | `By` |  | Event records waiting for export, as the sum of their sizes (each body's JSON length plus the memory the record holds beyond it) and of the queue's unused slots. |
+| `pgotlp_event_overlap_unkept_total` | counter | `{row}` | `query`, `database` | Overlap rows of an event query whose hashes were not kept because the overlap sets were full. |
 | `otel.sdk.exporter.log.exported` | counter | `{log_record}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Event records an export request sent; rejected records count as failed with error.type=rejected. error.type is set only on failure. |
-| `cnpg_otel_last_event_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last events export request with at least one record the backend accepted. |
+| `pgotlp_last_event_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last events export request with at least one record the backend accepted. |
 | `cnpg_collector_collections_total` | counter |  |  | Total number of times PostgreSQL was accessed for metrics. |
 | `cnpg_collector_collection_errors_total` | counter |  | `collector` | Total errors occurred accessing PostgreSQL for metrics. |
 | `cnpg_collector_last_collection_error` | gauge |  |  | 1 if the last collection ended with error, 0 otherwise. |
@@ -48,7 +48,7 @@ Metrics the sidecar and the plugin each report about their own OTLP exports, und
 
 | Name | Instrument | Unit | Attributes | Description |
 |---|---|---|---|---|
-| `cnpg_otel_exports_total` | counter | `{export}` | `outcome` | Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped. |
-| `cnpg_otel_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last export request with at least one point the backend accepted. |
+| `pgotlp_exports_total` | counter | `{export}` | `outcome` | Export requests by outcome (ok, error, skipped). A tick split into several requests counts each one, a partially rejected request is ok, a failed collection counts one error, and each skipped tick counts one skipped. |
+| `pgotlp_last_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last export request with at least one point the backend accepted. |
 | `otel.sdk.exporter.metric_data_point.exported` | counter | `{data_point}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Data points an export request sent; rejected points count as failed with error.type=rejected. error.type is set only on failure. |
 | `otel.sdk.exporter.operation.duration` | histogram | `s` | `error.type`, `http.response.status_code`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Duration of an export request after the last retry, in a single bucket. error.type is set only on failure, http.response.status_code only for HTTP. |

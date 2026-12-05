@@ -12,9 +12,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/gabrosys/plugin-telemetry/internal/export"
-	"github.com/gabrosys/plugin-telemetry/internal/pg"
-	"github.com/gabrosys/plugin-telemetry/test/pgtest"
+	"github.com/gabrosys/pgotlp/export"
+	"github.com/gabrosys/pgotlp/test/pgtest"
 )
 
 var _ = Describe("instance test and print-config against PostgreSQL", Ordered, func() {
@@ -26,7 +25,6 @@ var _ = Describe("instance test and print-config against PostgreSQL", Ordered, f
 	BeforeAll(func(ctx SpecContext) {
 		image := os.Getenv("POSTGRES_IMAGE")
 		Expect(image).NotTo(BeEmpty(), "POSTGRES_IMAGE must name the PostgreSQL image (make test-integration sets it)")
-		pg.ClearEnv()
 		export.ClearEnv()
 
 		var err error
@@ -70,7 +68,7 @@ no_database:
   target_databases: ["no_such_*"]
 `), 0o600)).To(Succeed())
 		config = filepath.Join(dir, "engine.yaml")
-		Expect(os.WriteFile(config, fmt.Appendf(nil, `cluster: it
+		Expect(os.WriteFile(config, fmt.Appendf(nil, `metricPrefix: cnpg_
 postgres:
   host: %s
   port: %d

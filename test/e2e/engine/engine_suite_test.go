@@ -3,7 +3,6 @@
 package engine_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,9 +22,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/gabrosys/pgotlp/test/pgtest"
+
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
-	"github.com/gabrosys/plugin-telemetry/test/pgtest"
 )
 
 func TestEngine(t *testing.T) {
@@ -43,6 +43,8 @@ const (
 	podUID    = "00000000-0000-4000-8000-0000000000e2"
 	nodeName  = "e2e-node"
 	namespace = "e2e"
+	// clusterName is CLUSTER_NAME, which names the resource and labels the built-ins.
+	clusterName = "e2e"
 
 	// engineStopTimeout bounds the engine's shutdown after SIGTERM before it is killed.
 	engineStopTimeout = 20 * time.Second
@@ -234,7 +236,6 @@ func (g ginkgoLogs) Accept(l testcontainers.Log) {
 
 // engineProcess is a running `plugin-telemetry instance --config`.
 type engineProcess struct {
-	version string // the binary's version, which the instrumentation scope carries
 	started time.Time
 	cancel  context.CancelFunc
 	exited  chan struct{} // closed once the process has been waited for
@@ -244,11 +245,6 @@ type engineProcess struct {
 // startEngine runs bin with a minimal environment: the downward-API variables, plus a PGPASSWORD and an
 // OTLP endpoint variable that must change nothing.
 func startEngine(ctx context.Context, bin, config string) (*engineProcess, error) {
-	version, err := binaryVersion(ctx, bin)
-	if err != nil {
-		return nil, err
-	}
-
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.CommandContext(runCtx, bin, "instance", "--config", config) //nolint:gosec // ENGINE_BIN is the binary under test
 	cmd.Env = []string{
@@ -258,6 +254,7 @@ func startEngine(ctx context.Context, bin, config string) (*engineProcess, error
 		"POD_UID=" + podUID,
 		"NODE_NAME=" + nodeName,
 		"NAMESPACE=" + namespace,
+		"CLUSTER_NAME=" + clusterName,
 		"PGPASSWORD=junk",
 		"OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:1",
 	}
@@ -265,7 +262,7 @@ func startEngine(ctx context.Context, bin, config string) (*engineProcess, error
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = engineStopTimeout
 
-	p := &engineProcess{version: version, started: time.Now(), cancel: cancel, exited: make(chan struct{})}
+	p := &engineProcess{started: time.Now(), cancel: cancel, exited: make(chan struct{})}
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return nil, fmt.Errorf("start %s: %w", bin, err)
@@ -275,20 +272,4 @@ func startEngine(ctx context.Context, bin, config string) (*engineProcess, error
 		p.err = cmd.Wait()
 	}()
 	return p, nil
-}
-
-// binaryVersion returns the version `bin version` prints.
-func binaryVersion(ctx context.Context, bin string) (string, error) {
-	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, "version")
-	cmd.Env = []string{}
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("run %s version: %w", bin, err)
-	}
-	fields := strings.Fields(out.String())
-	if len(fields) < 2 {
-		return "", fmt.Errorf("parse %s version: unexpected output %q", bin, out.String())
-	}
-	return fields[1], nil
 }

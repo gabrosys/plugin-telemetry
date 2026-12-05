@@ -3,9 +3,11 @@ package kubesource
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,8 +17,8 @@ import (
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/gabrosys/plugin-telemetry/internal/safe"
-	"github.com/gabrosys/plugin-telemetry/internal/sources"
+	"github.com/gabrosys/pgotlp/safe"
+	"github.com/gabrosys/pgotlp/sources"
 )
 
 // watcher starts one watch on one object by name and reports it; tests replace it.
@@ -42,7 +44,7 @@ func dynamicWatcher(client dynamic.Interface) watcher {
 			published bool
 			last      *unstructured.Unstructured
 		)
-		logger := log.FromContext(ctx).GetLogger()
+		logger := slog.New(logr.ToSlogHandler(log.FromContext(ctx).GetLogger()))
 		report := func() {
 			if !informer.HasSynced() {
 				return

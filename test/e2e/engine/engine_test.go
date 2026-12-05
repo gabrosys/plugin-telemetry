@@ -3,8 +3,10 @@
 package engine_test
 
 import (
+	"debug/buildinfo"
 	"encoding/json"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -13,9 +15,8 @@ import (
 	. "github.com/onsi/gomega"
 	otelruntime "go.opentelemetry.io/contrib/instrumentation/runtime"
 
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
-	"github.com/gabrosys/plugin-telemetry/internal/scheduler"
-	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
+	"github.com/gabrosys/pgotlp/selfmetrics"
+
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
@@ -31,7 +32,11 @@ const (
 
 const (
 	// engineScope is the instrumentation scope of the engine's metrics.
-	engineScope = "github.com/gabrosys/plugin-telemetry"
+	engineScope = "github.com/gabrosys/pgotlp"
+	// maxInitialDelay caps the random delay before a job's first run.
+	maxInitialDelay = 10 * time.Second
+	// reloadDelay is the engine's wait after the first change of a burst before it reloads.
+	reloadDelay = time.Second
 	// slack covers the work between the timers: a reload, a run, a copy of the collector's file.
 	slack = 3 * time.Second
 
@@ -46,28 +51,28 @@ const (
         description: A query added while the engine runs.
 `
 
-	runsTotal   = "cnpg_otel_query_runs_total"
+	runsTotal   = "pgotlp_query_runs_total"
 	configInfo  = otlp.ConfigInfo
-	configLoads = "cnpg_otel_config_loads_total"
+	configLoads = "pgotlp_config_loads_total"
 	up          = "cnpg_collector_up"
 )
 
 // failureOnly are the catalogue metrics reported only once a run is capped or series are dropped.
 var failureOnly = map[string]bool{
-	"cnpg_otel_query_capped_series":        true,
-	"cnpg_otel_query_dropped_series_total": true,
+	"pgotlp_query_capped_series":        true,
+	"pgotlp_query_dropped_series_total": true,
 }
 
 // eventsOnly are the catalogue metrics reported only with event queries configured, which this suite has none of.
 var eventsOnly = map[string]bool{
-	"cnpg_otel_event_runs_total":                            true,
-	"cnpg_otel_event_last_success_timestamp_seconds":        true,
-	"cnpg_otel_event_records_total":                         true,
-	"cnpg_otel_event_records_dropped_total":                 true,
-	"cnpg_otel_event_queue_bytes":                           true,
-	"cnpg_otel_event_overlap_unkept_total":                  true,
-	"otel.sdk.exporter.log.exported":                        true,
-	"cnpg_otel_last_event_export_success_timestamp_seconds": true,
+	"pgotlp_event_runs_total":                            true,
+	"pgotlp_event_last_success_timestamp_seconds":        true,
+	"pgotlp_event_records_total":                         true,
+	"pgotlp_event_records_dropped_total":                 true,
+	"pgotlp_event_queue_bytes":                           true,
+	"pgotlp_event_overlap_unkept_total":                  true,
+	"otel.sdk.exporter.log.exported":                     true,
+	"pgotlp_last_event_export_success_timestamp_seconds": true,
 }
 
 // marshalShapes writes one metric per line, so the golden file diffs by metric.
@@ -114,17 +119,17 @@ func lastValue(g Gomega, lines []otlp.Line, name string, want map[string]string)
 var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 	It("exports CNPG's default metrics with the golden names, kinds and attribute keys", func(ctx SpecContext) {
 		// Every job of the first plan runs within MaxInitialDelay of the start.
-		settled := proc.started.Add(scheduler.MaxInitialDelay + slack)
+		settled := proc.started.Add(maxInitialDelay + slack)
 		var lines []otlp.Line
 		Eventually(func(g Gomega) {
 			lines = otlp.Since(exported(ctx, g), settled)
-			intervals := otlp.Points(lines, "cnpg_otel_query_interval_seconds")
+			intervals := otlp.Points(lines, "pgotlp_query_interval_seconds")
 			g.Expect(intervals).NotTo(BeEmpty())
 			for _, p := range intervals {
 				_, ok := otlp.Last(lines, runsTotal, map[string]string{"query": p.Attrs["query"], "outcome": "ok"})
 				g.Expect(ok).To(BeTrue(), "query %s has no ok run", p.Attrs["query"])
 			}
-			g.Expect(otlp.Points(lines, "cnpg_otel_last_export_success_timestamp_seconds")).NotTo(BeEmpty())
+			g.Expect(otlp.Points(lines, "pgotlp_last_export_success_timestamp_seconds")).NotTo(BeEmpty())
 		}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
 
 		shapes, err := otlp.Shapes(lines, engineScope)
@@ -133,7 +138,7 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 		Expect(string(got)).To(Equal(string(fixture.Golden(GinkgoTB(), "testdata", goldenFile, got))))
 	}, SpecTimeout(2*time.Minute))
 
-	It("sets exactly the service.*, k8s.* and configured resource attributes", func(ctx SpecContext) {
+	It("sets exactly the service.* and k8s.* resource attributes", func(ctx SpecContext) {
 		var lines []otlp.Line
 		Eventually(func(g Gomega) {
 			lines = exported(ctx, g)
@@ -149,7 +154,6 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 			"k8s.pod.uid":         podUID,
 			"k8s.node.name":       nodeName,
 			"k8s.container.name":  "otel-metrics",
-			"e2e.suite":           "engine",
 		}
 		resources := otlp.Resources(lines)
 		Expect(resources).NotTo(BeEmpty())
@@ -162,7 +166,13 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 				engineScopes = append(engineScopes, s)
 			}
 		}
-		Expect(engineScopes).To(ConsistOf(otlp.Scope{Name: engineScope, Version: proc.version}))
+		// The scope version is the pgotlp module version built into the binary.
+		info, err := buildinfo.ReadFile(engineBin)
+		Expect(err).NotTo(HaveOccurred())
+		i := slices.IndexFunc(info.Deps, func(m *debug.Module) bool { return m.Path == engineScope })
+		Expect(i).NotTo(Equal(-1), "the binary has no pgotlp dependency")
+		Expect(info.Deps[i].Version).NotTo(BeEmpty())
+		Expect(engineScopes).To(ConsistOf(HaveField("Version", info.Deps[i].Version)))
 	}, SpecTimeout(time.Minute))
 
 	It("exports every 5s and runs each group at its own interval", func(ctx SpecContext) {
@@ -198,7 +208,7 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 		for query, interval := range map[string]time.Duration{
 			"backends": fastInterval, "pg_database": slowInterval, "pg_postmaster": defaultInterval,
 		} {
-			got := lastValue(Default, lines, "cnpg_otel_query_interval_seconds", map[string]string{"query": query})
+			got := lastValue(Default, lines, "pgotlp_query_interval_seconds", map[string]string{"query": query})
 			Expect(got).To(Equal(interval.Seconds()), query)
 		}
 	}, SpecTimeout(3*time.Minute))
@@ -213,7 +223,7 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 		oldGeneration := mustLast(lines, configInfo, nil).Attrs["generation"]
 
 		// A new query waits for its initial delay, below its interval and MaxInitialDelay, before its first run.
-		bound := engine.Debounce + min(defaultInterval, scheduler.MaxInitialDelay) + exportInterval + flushInterval + slack
+		bound := reloadDelay + min(defaultInterval, maxInitialDelay) + exportInterval + flushInterval + slack
 		start := time.Now()
 		writeFile("extra.yaml", probeQuery)
 		Eventually(func(g Gomega) []otlp.Point {
@@ -242,7 +252,7 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 			g.Expect(loadErrors(ls)).To(BeNumerically(">", errorsBefore))
 			p, _ := otlp.Last(ls, configLoads, map[string]string{"source": extra, "outcome": "error"})
 			broken = p.Time
-		}).WithContext(ctx).WithTimeout(engine.Debounce + exportInterval + flushInterval + slack).
+		}).WithContext(ctx).WithTimeout(reloadDelay + exportInterval + flushInterval + slack).
 			WithPolling(250 * time.Millisecond).Should(Succeed())
 
 		// The exports after the failed load still carry the probe, under the same generation.
@@ -285,7 +295,10 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 
 	It("exports the self-metrics that need no failure", func(ctx SpecContext) {
 		var want []string
-		for _, m := range selfmetrics.ByComponent(selfmetrics.ComponentEngine) {
+		for _, m := range selfmetrics.Catalogue() {
+			if m.Component != selfmetrics.ComponentEngine && m.Component != selfmetrics.ComponentExport {
+				continue
+			}
 			if !failureOnly[m.Name] && !eventsOnly[m.Name] {
 				want = append(want, m.Name)
 			}

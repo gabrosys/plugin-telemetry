@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -12,20 +13,22 @@ import (
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/events"
+	"github.com/gabrosys/pgotlp/executor"
+	"github.com/gabrosys/pgotlp/pg"
+	"github.com/gabrosys/pgotlp/planner"
+	"github.com/gabrosys/pgotlp/queries"
+	"github.com/gabrosys/pgotlp/selfmetrics"
+	"github.com/gabrosys/pgotlp/settings"
+	"github.com/gabrosys/pgotlp/sources"
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	"go.opentelemetry.io/otel/attribute"
 	"go.yaml.in/yaml/v4"
-	"k8s.io/utils/clock"
 
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
-	"github.com/gabrosys/plugin-telemetry/internal/events"
-	"github.com/gabrosys/plugin-telemetry/internal/executor"
-	"github.com/gabrosys/plugin-telemetry/internal/pg"
-	"github.com/gabrosys/plugin-telemetry/internal/planner"
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
-	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
-	"github.com/gabrosys/plugin-telemetry/internal/sources"
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
+	"github.com/gabrosys/plugin-telemetry/internal/sidecar"
 )
 
 const absent = "-"
@@ -38,6 +41,7 @@ type config struct {
 	defs      []queries.Definition // in the order of result.Entries
 	events    sources.EventResult
 	eventDefs []events.Definition // in the order of events.Entries
+	attrs     map[string]string   // the resource attributes of the settings; Kubernetes mode only
 }
 
 func loadConfig(cfg engine.Config) (*config, error) {
@@ -45,17 +49,22 @@ func loadConfig(cfg engine.Config) (*config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load settings: %w", err)
 	}
-	res := sources.NewLoader(cfg.ReadFile, s.Sources, cfg.Sensitive).Load()
+	res := sources.NewLoader(cfg.ReadFile, s.Sources, cfg.Sensitive, builtin.Queries()).Load()
 	var eventFiles []string
 	if s.Events != nil {
 		eventFiles = s.Events.Sources
 	}
 	ev := sources.NewEventLoader(cfg.ReadFile, eventFiles, cfg.Sensitive).Load()
 
-	return &config{
-		read: cfg.ReadFile, settings: s, result: res, defs: engine.Definitions(cfg, s, res),
+	c := &config{
+		read: cfg.ReadFile, settings: s, result: res, defs: engine.Definitions(cfg, s, res, []string{sidecar.ReservedPrefix}),
 		events: ev, eventDefs: engine.EventDefinitions(cfg, ev),
-	}, nil
+	}
+	if a, ok := cfg.(interface{ ResourceAttributes() map[string]string }); ok {
+		c.attrs = a.ResourceAttributes()
+	}
+
+	return c, nil
 }
 
 // statuses lists the load outcome of every metric and event query source.
@@ -178,8 +187,7 @@ func connect(ctx context.Context, c *config) (*pg.Pool, planner.Facts, error) {
 	s := c.settings
 	pc := engine.PostgresConfig(s)
 	pc.ReadFile = c.read
-	pool := pg.NewPool(pc, s.Postgres.MaxConnections, clock.RealClock{},
-		log.FromContext(ctx).GetLogger(), 0)
+	pool := pg.NewPool(pc, s.Postgres.MaxConnections, slog.New(logr.ToSlogHandler(log.FromContext(ctx).GetLogger())), 0)
 	ctx, cancel := context.WithTimeout(ctx, engine.FactsTimeout(s.Limits))
 	defer cancel()
 	conn, release, err := pool.AcquireNow(ctx, s.Postgres.Database)
@@ -211,7 +219,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 
 	plan := planner.Build(c.defs, c.settings, facts)
 	eventPlan := planner.BuildEvents(c.eventDefs, c.settings, facts)
-	exec := executor.New(pool, c.settings.Limits, clock.RealClock{})
+	exec := executor.New(pool, c.settings.Limits)
 
 	var (
 		samples []queries.Sample
@@ -227,11 +235,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 	for _, job := range plan.Jobs {
 		res := exec.Run(ctx, job)
 		if res.Outcome != selfmetrics.OutcomeOK {
-			msg := string(res.Outcome)
-			if res.Err != nil {
-				msg = fmt.Sprintf("%s: %v", res.Outcome, res.Err)
-			}
-			failed = append(failed, fmt.Sprintf("%s %s: %s", job.Query, job.Database, msg))
+			failed = append(failed, fmt.Sprintf("%s %s: %s", job.Query, job.Database, outcomeMessage(res)))
 			continue
 		}
 		samples = append(samples, res.Samples...)
@@ -252,11 +256,7 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 			}
 		}
 		if res.Outcome != selfmetrics.OutcomeOK {
-			msg := string(res.Outcome)
-			if res.Err != nil {
-				msg = fmt.Sprintf("%s: %v", res.Outcome, res.Err)
-			}
-			failed = append(failed, fmt.Sprintf("event %s %s: %s", job.Query, job.Database, msg))
+			failed = append(failed, fmt.Sprintf("event %s %s: %s", job.Query, job.Database, outcomeMessage(res)))
 		}
 	}
 
@@ -284,6 +284,15 @@ func runTest(ctx context.Context, w io.Writer, open func(context.Context) (engin
 	}
 
 	return nil
+}
+
+// outcomeMessage is the outcome of a run, with the error when there is one.
+func outcomeMessage(r executor.Result) string {
+	if r.Err == nil {
+		return string(r.Outcome)
+	}
+
+	return fmt.Sprintf("%s: %v", r.Outcome, r.Err)
 }
 
 func skipLine(s planner.Skip) string {
@@ -435,6 +444,13 @@ func describe(c *config) (string, error) {
 	}
 	b.WriteString("# settings\n")
 	b.Write(raw)
+	if len(c.attrs) > 0 {
+		raw, err := yaml.Marshal(map[string]map[string]string{"resourceAttributes": c.attrs})
+		if err != nil {
+			return "", fmt.Errorf("render resource attributes: %w", err)
+		}
+		b.Write(raw)
+	}
 
 	b.WriteString("# sources\n")
 	for _, st := range c.statuses() {

@@ -29,8 +29,9 @@ import (
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"sigs.k8s.io/yaml"
 
+	"github.com/gabrosys/pgotlp/queries"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
@@ -39,7 +40,7 @@ const (
 	exporterCRD   = "telemetry.gabrosys.github.io_telemetryexporters.yaml"
 	querySetCRD   = "telemetry.gabrosys.github.io_metricquerysets.yaml"
 	eventSetCRD   = "telemetry.gabrosys.github.io_eventquerysets.yaml"
-	cnpgQueryData = "../../internal/queries/testdata"
+	cnpgQueryData = "testdata"
 	wantPrefix    = "# want: "
 )
 
@@ -111,8 +112,7 @@ func (c *crd) create(object []byte) []string {
 	return append(problems, errorStrings(errs)...)
 }
 
-// hasBlockingErr reports the error types that make the API server skip CEL (apiextensions-apiserver
-// pkg/registry/customresource/strategy.go).
+// hasBlockingErr reports the error types that make the API server skip CEL.
 func hasBlockingErr(errs field.ErrorList) bool {
 	blocking := []field.ErrorType{
 		field.ErrorTypeNotSupported, field.ErrorTypeRequired, field.ErrorTypeTooLong, field.ErrorTypeTooMany, field.ErrorTypeTypeInvalid,

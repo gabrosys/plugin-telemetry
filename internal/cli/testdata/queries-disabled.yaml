@@ -4,3 +4,9 @@ empty:
     - value:
         usage: GAUGE
         description: Never read.
+otel_x:
+  query: SELECT 1 AS value
+  metrics:
+    - value:
+        usage: GAUGE
+        description: Under the plugin's reserved prefix.

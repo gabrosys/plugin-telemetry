@@ -95,7 +95,7 @@ test-integration: ## Run unit and integration tests with the race detector (need
 
 .PHONY: generate
 generate: ## Regenerate docs/self-metrics.md, docs/crd-reference.md, the deepcopy code and the CRDs
-	@mkdir -p $(BIN) && $(GO) run ./internal/selfmetrics/gen > $(BIN)/self-metrics.md && mv $(BIN)/self-metrics.md docs/self-metrics.md
+	@mkdir -p $(BIN) && $(GO) run ./internal/pluginmetrics/gen > $(BIN)/self-metrics.md && mv $(BIN)/self-metrics.md docs/self-metrics.md
 	$(GO) run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION) object crd:allowDangerousTypes=true paths=./api/... output:crd:dir=config/crd
 	$(GO) run github.com/elastic/crd-ref-docs@$(CRD_REF_DOCS_VERSION) --source-path=./api/v1alpha1 --config=hack/crd-ref-docs.yaml --templates-dir=hack/crd-ref-docs-templates --renderer=markdown --output-path=docs/crd-reference.md
 
@@ -185,7 +185,7 @@ lint: $(GOLANGCI_LINT) ## Check go.mod is tidy, run linters and the vulnerabilit
 	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 	$(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
-	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt $(SHELLCHECK_IMAGE) hack/*.sh test/pgtest/server.sh
+	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt $(SHELLCHECK_IMAGE) hack/*.sh
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) -tags e2e,integration ./...
 
 .PHONY: fmt

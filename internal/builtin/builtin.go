@@ -15,7 +15,7 @@ import (
 	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/pgotlp/queries"
 )
 
 const (
@@ -36,14 +36,11 @@ type Facts struct {
 // Cluster is a Cluster with the status the pinned API module lacks.
 type Cluster struct {
 	apiv1.Cluster
-	DivergedInstances int // keys of status.divergedInstances (CNPG main)
+	DivergedInstances int // number of keys of status.divergedInstances
 }
 
 // Samples returns the built-ins computed outside SQL, sorted: those of c for pod (none when c is nil), and
 // postgres_version{full, cluster}. f is nil while the newest facts round failed.
-// Ported from CloudNativePG v1.30.2 (the ported code is unchanged on main bc0889a): metricserver/pg_collector.go, wal.go,
-// controller/instance_controller.go reconcileMetrics, replication/legacy.go; replicas_diverged and the sync_replicas
-// bounds from main 841c7be08.
 func Samples(c *Cluster, pod, cluster string, f *Facts) []queries.Sample {
 	var out []queries.Sample
 	if c != nil {
@@ -110,8 +107,8 @@ func clusterSamples(c *Cluster, pod string, f *Facts) []queries.Sample {
 		size = math.NaN()
 	}
 	return append(out,
-		gauge("pg_wal", queries.PGWALHelp, size, label("value", "volume_size")),
-		gauge("pg_wal", queries.PGWALHelp, segments, label("value", "volume_max")),
+		gauge("pg_wal", PGWALHelp, size, label("value", "volume_size")),
+		gauge("pg_wal", PGWALHelp, segments, label("value", "volume_max")),
 	)
 }
 
@@ -140,7 +137,7 @@ func boolValue(b bool) float64 {
 	return 0
 }
 
-// isReplica ports Cluster.IsReplica (api/v1/cluster_funcs.go:1087-1112 at v1.30.2).
+// isReplica reports whether c is a replica cluster: replica.enabled if set, else whether self is not the primary.
 func isReplica(c *apiv1.Cluster) bool {
 	r := c.Spec.ReplicaCluster
 	if r == nil {
@@ -156,8 +153,7 @@ func isReplica(c *apiv1.Cluster) bool {
 	return self != r.Primary
 }
 
-// isFenced ports Cluster.IsInstanceFenced with GetFencedInstances (pkg/utils/fencing.go:46-64): a
-// malformed annotation fences nothing.
+// isFenced reports whether the fencing annotation lists pod or every instance; a malformed one fences nothing.
 func isFenced(annotations map[string]string, pod string) bool {
 	raw, ok := annotations[fencedKey]
 	if !ok {
@@ -177,7 +173,7 @@ func nodesUsed(c *apiv1.Cluster) float64 {
 	return float64(c.Status.Topology.NodesUsed)
 }
 
-// timestamp ports setTimestampMetric: an empty or unparsable value gives 0.
+// timestamp returns the Unix seconds of an RFC 3339 value; an empty or unparsable value gives 0.
 func timestamp(value string) float64 {
 	if value == "" {
 		return 0
@@ -189,7 +185,7 @@ func timestamp(value string) float64 {
 	return float64(t.Unix())
 }
 
-// walVolumeSize ports getWalVolumeSize (wal.go:227-239): 0 without walStorage or a usable size.
+// walVolumeSize returns the size of the WAL volume: 0 without walStorage or a usable size.
 func walVolumeSize(c *apiv1.Cluster) float64 {
 	ws := c.Spec.WalStorage
 	if ws == nil {
@@ -212,7 +208,7 @@ func walVolumeSize(c *apiv1.Cluster) float64 {
 	return q.AsApproximateFloat64()
 }
 
-// syncReplicasBounds ports GetSyncReplicasBounds (replication.go:39-56 at main 841c7be08 and release-1.30 56e5a687a).
+// syncReplicasBounds returns the minimum and maximum number of synchronous replicas c asks for.
 func syncReplicasBounds(c *apiv1.Cluster) (minReplicas, maxReplicas int) {
 	if s := c.Spec.PostgresConfiguration.Synchronous; s != nil {
 		if s.DataDurability == apiv1.DataDurabilityLevelPreferred {
@@ -223,8 +219,7 @@ func syncReplicasBounds(c *apiv1.Cluster) (minReplicas, maxReplicas int) {
 	return c.Spec.MinSyncReplicas, c.Spec.MaxSyncReplicas
 }
 
-// expectedSyncReplicas ports GetExpectedSyncReplicasNumber (replication.go:30-37) and getSyncReplicasData
-// (legacy.go:55-169, without the log lines).
+// expectedSyncReplicas returns the number of synchronous replicas c can have now.
 func expectedSyncReplicas(c *apiv1.Cluster) int {
 	if s := c.Spec.PostgresConfiguration.Synchronous; s != nil {
 		return s.Number
@@ -249,7 +244,7 @@ func expectedSyncReplicas(c *apiv1.Cluster) int {
 	return n
 }
 
-// electableReplicas ports getElectableSyncReplicas and getSortedNonPrimaryHealthyInstanceNames (legacy.go:105-169).
+// electableReplicas returns the sorted healthy standbys that may be synchronous, outside the primary's topology when constrained.
 func electableReplicas(c *apiv1.Cluster) []string {
 	var others []string
 	for _, name := range c.Status.InstancesStatus[apiv1.PodHealthy] {
@@ -287,7 +282,7 @@ func electableReplicas(c *apiv1.Cluster) []string {
 	return electable
 }
 
-// matchesTopology ports PodTopologyLabels.MatchesTopology (cluster_funcs.go:187-194).
+// matchesTopology reports whether b has every topology label of a with the same value.
 func matchesTopology(a, b apiv1.PodTopologyLabels) bool {
 	for k, v := range a {
 		if v != b[k] {

@@ -1,14 +1,14 @@
 # HELP cnpg_backends_max_tx_duration_seconds Maximum duration of a transaction in seconds
 # TYPE cnpg_backends_max_tx_duration_seconds gauge
 cnpg_backends_max_tx_duration_seconds{application_name="cnpg_metrics_exporter",datname="app",state="active",usename="cnpg_metrics_exporter"} 0
-cnpg_backends_max_tx_duration_seconds{application_name="cnpg_otel_engine",datname="app",state="idle",usename="cnpg_metrics_exporter"} 0
-cnpg_backends_max_tx_duration_seconds{application_name="cnpg_otel_engine",datname="postgres",state="idle",usename="cnpg_metrics_exporter"} 0
+cnpg_backends_max_tx_duration_seconds{application_name="pgotlp",datname="app",state="idle",usename="cnpg_metrics_exporter"} 0
+cnpg_backends_max_tx_duration_seconds{application_name="pgotlp",datname="postgres",state="idle",usename="cnpg_metrics_exporter"} 0
 cnpg_backends_max_tx_duration_seconds{application_name="plugin-peer-2",datname="",state="active",usename="streaming_replica"} 0
 # HELP cnpg_backends_total Number of backends
 # TYPE cnpg_backends_total gauge
 cnpg_backends_total{application_name="cnpg_metrics_exporter",datname="app",state="active",usename="cnpg_metrics_exporter"} 1
-cnpg_backends_total{application_name="cnpg_otel_engine",datname="app",state="idle",usename="cnpg_metrics_exporter"} 1
-cnpg_backends_total{application_name="cnpg_otel_engine",datname="postgres",state="idle",usename="cnpg_metrics_exporter"} 1
+cnpg_backends_total{application_name="pgotlp",datname="app",state="idle",usename="cnpg_metrics_exporter"} 1
+cnpg_backends_total{application_name="pgotlp",datname="postgres",state="idle",usename="cnpg_metrics_exporter"} 1
 cnpg_backends_total{application_name="plugin-peer-2",datname="",state="active",usename="streaming_replica"} 1
 # HELP cnpg_backends_waiting_total Total number of backends that are currently waiting on other queries
 # TYPE cnpg_backends_waiting_total gauge

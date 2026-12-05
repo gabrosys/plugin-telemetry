@@ -31,7 +31,7 @@ const (
 	kubeletWatches  = 1 // the kubelet's watch on the token Secret volume (watch is its default Secret detection strategy)
 	watchWindow     = 30 * time.Minute
 	watchOpenWithin = 5.0
-	// A reflector's watch timeout is random in [5 min, 10 min] (client-go v0.37.2 tools/cache/reflector.go:55-58).
+	// A reflector's watch timeout is random in [5 min, 10 min].
 	watchMeanRenewal = 7*time.Minute + 30*time.Second
 	watchQueries     = "measure-queries"
 	watchSet         = "measure-set"
@@ -180,7 +180,7 @@ var _ = Describe("the API requests of the exporters' watches", Ordered, func() {
 			}
 			exporting := 0
 			for _, key := range keys {
-				if _, ok := otlp.Last(otlp.ForResource(lines, "k8s.pod.name", key.Name+"-1"), "cnpg_otel_exports_total",
+				if _, ok := otlp.Last(otlp.ForResource(lines, "k8s.pod.name", key.Name+"-1"), "pgotlp_exports_total",
 					map[string]string{"outcome": "ok"}); ok {
 					exporting++
 				}

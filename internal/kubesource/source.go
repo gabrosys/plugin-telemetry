@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,14 +26,15 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/safe"
+	"github.com/gabrosys/pgotlp/settings"
+	"github.com/gabrosys/pgotlp/sources"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
-	"github.com/gabrosys/plugin-telemetry/internal/safe"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
-	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 const (
@@ -59,6 +61,7 @@ type Source struct {
 	entries  map[key]*entry
 	subs     map[chan struct{}]struct{} // the wake channel of each Watch call
 	lastGood clusterconfig.Refs         // the references of the last Settings that built
+	attrs    map[string]string          // the resource attributes of the last Settings that built
 	log      log.Logger
 	warned   []string // the Build warnings of the last Settings that built
 }
@@ -291,10 +294,10 @@ func (s *Source) forget(k key, e *entry) {
 }
 
 // logger returns the logger of run's ctx, or the global logger until run starts.
-func (s *Source) logger() logr.Logger {
+func (s *Source) logger() *slog.Logger {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.log.GetLogger()
+	return slog.New(logr.ToSlogHandler(s.log.GetLogger()))
 }
 
 // wantedLocked is the Cluster, the references of the newest Cluster and exporter, and lastGood. While
@@ -547,7 +550,7 @@ func (*Source) Sensitive(name string) bool { return strings.HasPrefix(name, "sec
 
 // Settings builds the settings from the watched Cluster, exporter and the objects they name, and keeps
 // their references watched until settings that name others build or there is no configuration. The
-// bytes are the built settings as JSON, which only the engine's digest reads.
+// bytes are the built settings and resource attributes as JSON, which only the engine's digest reads.
 func (s *Source) Settings() (settings.Settings, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -567,6 +570,7 @@ func (s *Source) Settings() (settings.Settings, []byte, error) {
 	if err != nil {
 		return settings.Settings{}, nil, fmt.Errorf("settings: %w", err)
 	}
+	s.attrs = built.ResourceAttributes
 	warnings = append(missing, warnings...)
 	data, err := json.Marshal(built)
 	if err != nil {
@@ -583,7 +587,14 @@ func (s *Source) Settings() (settings.Settings, []byte, error) {
 		s.askReplan()
 	}
 
-	return built, data, nil
+	return built.Settings, data, nil
+}
+
+// ResourceAttributes returns the resource attributes of the last Settings that built.
+func (s *Source) ResourceAttributes() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attrs
 }
 
 func noConfiguration(format string, args ...any) error {

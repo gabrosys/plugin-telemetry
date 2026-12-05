@@ -1,7 +1,8 @@
-cluster: demo
+metricPrefix: cnpg_
 postgres:
   host: 127.0.0.1
   port: 1
+  user: cnpg_metrics_exporter
 sources:
   - queries-warn.yaml
 exporter:

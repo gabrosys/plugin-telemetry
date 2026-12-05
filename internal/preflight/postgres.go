@@ -9,9 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/gabrosys/plugin-telemetry/internal/pg"
-	"github.com/gabrosys/plugin-telemetry/internal/planner"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/pgotlp/pg"
+	"github.com/gabrosys/pgotlp/planner"
+	"github.com/gabrosys/pgotlp/settings"
 )
 
 const (

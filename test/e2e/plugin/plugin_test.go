@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,13 +31,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
+	"github.com/gabrosys/pgotlp/export"
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
-	"github.com/gabrosys/plugin-telemetry/internal/export"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
 	"github.com/gabrosys/plugin-telemetry/internal/operator"
+	"github.com/gabrosys/plugin-telemetry/internal/pluginmetrics"
 	"github.com/gabrosys/plugin-telemetry/internal/preflight"
-	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -410,12 +412,12 @@ func describeMode(m mode) {
 			counts := reconcileCounts{}
 			for _, pod := range pluginPods {
 				counts[pod] = map[string]float64{}
-				for _, p := range otlp.Points(otlp.ForResource(recent, "k8s.pod.name", pod), selfmetrics.IdentityReconciles) {
+				for _, p := range otlp.Points(otlp.ForResource(recent, "k8s.pod.name", pod), pluginmetrics.IdentityReconciles) {
 					if !p.Time.Before(since) {
 						counts[pod][fmt.Sprint(p.Attrs)] = p.Value
 					}
 				}
-				g.Expect(counts[pod]).NotTo(BeEmpty(), "%s exported no %s point since %s", pod, selfmetrics.IdentityReconciles, since)
+				g.Expect(counts[pod]).NotTo(BeEmpty(), "%s exported no %s point since %s", pod, pluginmetrics.IdentityReconciles, since)
 			}
 
 			return counts
@@ -893,13 +895,14 @@ func describeMode(m mode) {
 						byPod[e.Resource["k8s.pod.name"]] = e
 					}
 				}
-				stdout, stderr, err := framework.Exec(ctx, cfg, types.NamespacedName{Namespace: ns, Name: pods(Default, ctx)[0].Name},
-					metadata.SidecarContainerName, []string{"/plugin-telemetry", "version"})
-				Expect(err).NotTo(HaveOccurred(), stderr)
-				versionFields := strings.Fields(stdout)
-				Expect(versionFields).To(HaveLen(4), stdout)
-				sidecarVersion := versionFields[1]
-				Expect(sidecarVersion).NotTo(BeEmpty())
+
+				// The image builds from this module's go.mod, so its pgotlp version is the test binary's.
+				info, ok := debug.ReadBuildInfo()
+				Expect(ok).To(BeTrue())
+				i := slices.IndexFunc(info.Deps, func(m *debug.Module) bool { return m.Path == export.ScopeName })
+				Expect(i).NotTo(Equal(-1), "the test binary has no pgotlp dependency")
+				pgotlpVersion := info.Deps[i].Version
+				Expect(pgotlpVersion).NotTo(BeEmpty())
 
 				for _, pod := range pods(Default, ctx) {
 					e, ok := byPod[pod.Name]
@@ -916,7 +919,7 @@ func describeMode(m mode) {
 						HaveKeyWithValue(resourceLabel+partOfLabel, partOfValue),
 						HaveKeyWithValue(extraAttribute, extraValue),
 					), pod.Name)
-					Expect(e.Scopes).To(ContainElement(otlp.Scope{Name: export.ScopeName, Version: sidecarVersion}), pod.Name)
+					Expect(e.Scopes).To(ContainElement(otlp.Scope{Name: export.ScopeName, Version: pgotlpVersion}), pod.Name)
 					for k := range e.Resource {
 						if strings.HasPrefix(k, resourceLabel) {
 							Expect(k).To(Equal(resourceLabel+partOfLabel), "only the allowlisted Cluster labels become attributes")
@@ -1014,7 +1017,7 @@ func describeMode(m mode) {
 			noRollout(ctx)
 		}, SpecTimeout(3*time.Minute))
 
-		It("ten annotation edits and the Cluster's own status updates keep cnpg_otel_config_info's generation and every series",
+		It("ten annotation edits and the Cluster's own status updates keep pgotlp_config_info's generation and every series",
 			func(ctx SpecContext) {
 				// latest returns, per pod, the last export since the time, with the config_info point it holds.
 				latest := func(g Gomega, ctx SpecContext, since time.Time) map[string]otlp.Export {
@@ -1029,7 +1032,7 @@ func describeMode(m mode) {
 				info := func(e otlp.Export) []string {
 					var out []string
 					for _, s := range e.Series {
-						if strings.HasPrefix(s, "cnpg_otel_config_info{") {
+						if strings.HasPrefix(s, "pgotlp_config_info{") {
 							out = append(out, s)
 						}
 					}

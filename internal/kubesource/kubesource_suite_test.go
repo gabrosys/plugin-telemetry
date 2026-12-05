@@ -14,8 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/gabrosys/pgotlp/safe"
+
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
-	"github.com/gabrosys/plugin-telemetry/internal/safe"
 )
 
 func TestKubesource(t *testing.T) {

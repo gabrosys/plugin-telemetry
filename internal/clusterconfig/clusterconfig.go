@@ -11,9 +11,11 @@ import (
 
 	apiv1 "github.com/cloudnative-pg/api/pkg/api/v1"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
+	"github.com/gabrosys/plugin-telemetry/internal/metadata"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
 
 const (
@@ -40,12 +42,24 @@ type Inputs struct {
 	PasswordUsername string            // the passwordSecret's username key, password mode only
 }
 
+// MetricPrefix starts the name of every query metric.
+const MetricPrefix = "cnpg_"
+
+// Built is the engine settings and the resource attributes the sidecar adds to its resource.
+type Built struct {
+	settings.Settings
+	// ResourceAttributes merge OTEL_RESOURCE_ATTRIBUTES, spec.resourceAttributes and the allowlisted
+	// Cluster labels; nil when there are none.
+	ResourceAttributes map[string]string `json:"resourceAttributes,omitempty"`
+}
+
 // Build returns validated settings whose file fields hold virtual names, plus warnings.
 // An error never contains a value read from a Secret.
-func Build(in Inputs) (settings.Settings, []string, error) {
+func Build(in Inputs) (Built, []string, error) {
 	s := settings.Defaults()
-	s.Cluster = in.Cluster.Name
-	s.Namespace = in.Cluster.Namespace
+	s.MetricPrefix = MetricPrefix
+	s.Postgres.Host = metadata.SocketDir
+	s.Postgres.User = metadata.MetricsExporterRole
 	s.Postgres.Database = applicationDatabase(in.Cluster)
 
 	var errs []error
@@ -71,21 +85,19 @@ func Build(in Inputs) (settings.Settings, []string, error) {
 	}
 
 	attrs, attrWarnings := resourceAttributes(in, env)
-	s.ResourceAttributes = attrs
 	warnings = append(warnings, attrWarnings...)
 
 	if len(errs) > 0 {
-		return settings.Settings{}, nil, fmt.Errorf("build settings: %w", withCRDFields(errors.Join(errs...)))
+		return Built{}, nil, fmt.Errorf("build settings: %w", withCRDFields(errors.Join(errs...)))
 	}
 	if err := s.Validate(); err != nil {
-		return settings.Settings{}, nil, fmt.Errorf("invalid settings: %w", withCRDFields(err))
+		return Built{}, nil, fmt.Errorf("invalid settings: %w", withCRDFields(err))
 	}
-	return s, warnings, nil
+	return Built{Settings: s, ResourceAttributes: attrs}, warnings, nil
 }
 
 // applicationDatabase returns the first non-empty database of spec.bootstrap.recovery, pg_basebackup and
-// initdb, else "postgres". Ported from CloudNativePG v1.30.2 api/v1/cluster_funcs.go:594-613 and
-// internal/management/controller/instance_controller.go:1064-1067.
+// initdb, else "postgres".
 func applicationDatabase(c *apiv1.Cluster) string {
 	if b := c.Spec.Bootstrap; b != nil {
 		switch {

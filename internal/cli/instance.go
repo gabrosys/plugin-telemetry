@@ -5,25 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/export"
+	"github.com/gabrosys/pgotlp/safe"
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
-	"github.com/gabrosys/plugin-telemetry/internal/export"
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
 	"github.com/gabrosys/plugin-telemetry/internal/memlimit"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
-	"github.com/gabrosys/plugin-telemetry/internal/pg"
 	"github.com/gabrosys/plugin-telemetry/internal/preflight"
-	"github.com/gabrosys/plugin-telemetry/internal/safe"
+	"github.com/gabrosys/plugin-telemetry/internal/sidecar"
 	"github.com/gabrosys/plugin-telemetry/internal/version"
 )
 
@@ -31,6 +33,8 @@ import (
 type kubeSource interface {
 	engine.Config
 	Start(ctx context.Context) error
+	Cluster() (*builtin.Cluster, bool)
+	ResourceAttributes() map[string]string
 }
 
 // snapshotTimeout bounds the wait of the tools for the token and the watched objects.
@@ -95,6 +99,16 @@ func openFunc(config string) (func(context.Context) (engine.Config, error), erro
 	}, nil
 }
 
+// fileOptions builds the --config mode options: CLUSTER_NAME is service.name, NAMESPACE service.namespace.
+func fileOptions(config string, getenv func(string) string) (sidecar.Options, error) {
+	cluster := getenv("CLUSTER_NAME")
+	if cluster == "" {
+		return sidecar.Options{}, errors.New("environment variable CLUSTER_NAME: must not be empty")
+	}
+
+	return sidecar.Options{Config: engine.FileConfig(config), Cluster: cluster, Namespace: getenv("NAMESPACE")}, nil
+}
+
 // setMemoryLimit applies the memory limit; specs replace it.
 var setMemoryLimit = memlimit.Set
 
@@ -109,7 +123,11 @@ func newInstanceCommand() *cobra.Command {
 			logger := log.FromContext(ctx)
 			logger.Info("starting instance", "version", version.Version)
 			if config != "" {
-				if err := runEngine(ctx, engine.FileConfig(config), nil); err != nil {
+				o, err := fileOptions(config, os.Getenv)
+				if err != nil {
+					return err
+				}
+				if err := runEngine(ctx, o, nil); err != nil {
 					return fmt.Errorf("run the engine: %w", err)
 				}
 
@@ -127,7 +145,11 @@ func newInstanceCommand() *cobra.Command {
 			// client-go's HandleCrash logs a panic in its goroutines instead of re-panicking.
 			utilruntime.ReallyCrash = false
 			src := newKubeSource(o)
-			if err := runEngine(ctx, src, src.Start); err != nil {
+			so := sidecar.Options{
+				Config: src, Cluster: o.Cluster, Namespace: o.Namespace,
+				Attributes: src.ResourceAttributes, Object: src.Cluster,
+			}
+			if err := runEngine(ctx, so, src.Start); err != nil {
 				logger.Error(err, "the metrics engine stopped")
 				<-ctx.Done()
 			}
@@ -146,9 +168,9 @@ func newInstanceCommand() *cobra.Command {
 	return cmd
 }
 
-// runEngine clears the environment, sets the memory limit and runs the engine on cfg; background, when
+// runEngine clears the environment, sets the memory limit and runs the engine with o; background, when
 // set, runs beside it and either ending stops both.
-func runEngine(ctx context.Context, cfg engine.Config, background func(context.Context) error) error {
+func runEngine(ctx context.Context, o sidecar.Options, background func(context.Context) error) error {
 	logger := log.FromContext(ctx)
 	clearEnv(ctx)
 	if limit, err := setMemoryLimit(os.ReadFile, os.Getenv); err != nil {
@@ -156,14 +178,13 @@ func runEngine(ctx context.Context, cfg engine.Config, background func(context.C
 	} else {
 		logger.Info("memory limit", "bytes", limit)
 	}
-	opts := engine.Options{Config: cfg}
 	if background == nil {
-		return engine.Run(ctx, opts) //nolint:wrapcheck // the caller adds the context
+		return sidecar.Run(ctx, o) //nolint:wrapcheck // the caller adds the context
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(guard(logger.GetLogger(), "the Kubernetes source", func() error { return background(gctx) }))
-	g.Go(guard(logger.GetLogger(), "the engine", func() error { return engine.Run(gctx, opts) }))
+	g.Go(guard(logger.GetLogger(), "the engine", func() error { return sidecar.Run(gctx, o) }))
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("run the sidecar: %w", err)
 	}
@@ -177,17 +198,30 @@ var errPanicked = errors.New("panicked")
 // guard returns fn as an errgroup function that turns a panic into an error: errgroup doesn't recover.
 func guard(logger logr.Logger, what string, fn func() error) func() error {
 	return func() (err error) {
-		if safe.Call(logger, what, func() { err = fn() }) {
+		if safe.Call(slog.New(logr.ToSlogHandler(logger)), what, func() { err = fn() }) {
 			return fmt.Errorf("%s: %w", what, errPanicked)
 		}
 		return err
 	}
 }
 
-// clearEnv unsets the PG* variables pgx reads (pg.EnvVars) and every OTEL_* variable, and logs their names.
+// pgEnvVars lists every PG* variable pgx reads; pgx cannot be told to ignore them.
+var pgEnvVars = []string{
+	"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGAPPNAME",
+	"PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT", "PGSSLCERTMODE", "PGSSLSNI", "PGSSLROOTCERT",
+	"PGSSLPASSWORD", "PGSSLNEGOTIATION", "PGTARGETSESSIONATTRS", "PGSERVICE", "PGSERVICEFILE", "PGTZ",
+	"PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION", "PGCHANNELBINDING", "PGREQUIREAUTH",
+}
+
+// clearEnv unsets the PG* variables pgx reads and every OTEL_* variable, and logs their names.
 func clearEnv(ctx context.Context) {
-	removed := append(pg.ClearEnv(), export.ClearEnv()...)
-	if len(removed) > 0 {
+	var removed []string
+	for _, name := range pgEnvVars {
+		if _, set := os.LookupEnv(name); set && os.Unsetenv(name) == nil {
+			removed = append(removed, name)
+		}
+	}
+	if removed = append(removed, export.ClearEnv()...); len(removed) > 0 {
 		log.FromContext(ctx).Info("removed environment variables", "names", removed)
 	}
 }

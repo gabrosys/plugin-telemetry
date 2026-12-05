@@ -1,0 +1,40 @@
+- component: engine
+  name: cnpg_collector_collections_total
+  instrument: counter
+  unit: ""
+  description: Total number of times PostgreSQL was accessed for metrics.
+- component: engine
+  name: cnpg_collector_collection_errors_total
+  instrument: counter
+  unit: ""
+  description: Total errors occurred accessing PostgreSQL for metrics.
+  attributes: [collector]
+- component: engine
+  name: cnpg_collector_last_collection_error
+  instrument: gauge
+  unit: ""
+  description: 1 if the last collection ended with error, 0 otherwise.
+- component: engine
+  name: cnpg_collector_collection_duration_seconds
+  instrument: gauge
+  unit: ""
+  description: Collection time duration in seconds
+  attributes: [collector]
+- component: plugin
+  name: cnpg_otel_plugin_hook_calls_total
+  instrument: counter
+  unit: "{call}"
+  description: Hook calls by service (lifecycle, operator), operation (create, evaluate, set_status) and outcome (patched, unchanged, skipped, error, noop, status). Error is a failed call, including a Pod that could not get the sidecar.
+  attributes: [service, operation, outcome]
+- component: plugin
+  name: cnpg_otel_plugin_hook_duration_seconds
+  instrument: histogram
+  unit: s
+  description: Duration of hook calls, in a single bucket.
+  attributes: [service, operation]
+- component: plugin
+  name: cnpg_otel_plugin_identity_reconciles_total
+  instrument: counter
+  unit: "{reconcile}"
+  description: Identity controller reconciles by outcome (ok, error); an error carries the reason, the Kubernetes API status reason (Forbidden, AlreadyExists, ...), Timeout for a deadline, or Unknown.
+  attributes: [outcome, reason]

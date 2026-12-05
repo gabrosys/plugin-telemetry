@@ -6,14 +6,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/pgotlp/queries"
+
+	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 )
 
 const (
 	podAttribute = "k8s.pod.name"
 	// lastSuccess is when a query last ran with outcome ok, by query and database, in Unix seconds.
-	lastSuccess = "cnpg_otel_query_last_success_timestamp_seconds"
+	lastSuccess = "pgotlp_query_last_success_timestamp_seconds"
 )
 
 // Ours reads pod's newest export in lines, found by its k8s.pod.name resource attribute. At is the last
@@ -87,7 +89,7 @@ func QueryIndex(sets ...queries.UserQueries) map[string][]string {
 	out := map[string][]string{}
 	for _, set := range sets {
 		for key, q := range set {
-			for _, column := range queries.Define(key, q, queries.Options{}).Columns {
+			for _, column := range queries.Define(key, q, queries.Options{MetricPrefix: clusterconfig.MetricPrefix}).Columns {
 				if column.Role == queries.RoleValue && !slices.Contains(out[column.Metric], key) {
 					out[column.Metric] = append(out[column.Metric], key)
 				}

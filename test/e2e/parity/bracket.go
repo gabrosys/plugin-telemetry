@@ -40,19 +40,19 @@ const (
 	ruleOursOnly      = "ours-only"
 )
 
-// SelfMeasuring are CNPG's metrics that measure its collector (pg_collector.go:112-129,136-141 at v1.30.2).
+// SelfMeasuring are CNPG's metrics that measure its collector.
 var SelfMeasuring = []string{
 	"cnpg_collector_collections_total", "cnpg_collector_collection_errors_total",
 	"cnpg_collector_last_collection_error", "cnpg_collector_collection_duration_seconds",
 }
 
-// queryCache maps CNPG's query-cache metrics (metrics/collector.go:352-376 at v1.30.2) to our nearest equivalent.
+// queryCache maps CNPG's query-cache metrics to our nearest equivalent.
 var queryCache = map[string]string{
 	"cnpg_cache_hits":            "none",
 	"cnpg_cache_miss":            "none",
-	"cnpg_last_error":            "cnpg_otel_query_runs_total",
-	"cnpg_errors_total":          "cnpg_otel_query_runs_total",
-	"cnpg_last_update_timestamp": "cnpg_otel_query_last_success_timestamp_seconds",
+	"cnpg_last_error":            "pgotlp_query_runs_total",
+	"cnpg_errors_total":          "pgotlp_query_runs_total",
+	"cnpg_last_update_timestamp": "pgotlp_query_last_success_timestamp_seconds",
 }
 
 // Series is one sample of one side.
@@ -80,7 +80,7 @@ type Options struct {
 // at or before ours.At − Margin, the after sample at or after ours.At + Margin, and ours lies in [min, max] of
 // them (NaN equals NaN; histograms by count and sum). The metrics measuring the collector itself pass by
 // presence and label keys; the query-cache, go_* and process_* metrics are expected on CNPG's side only, and
-// cnpg_otel_*, otel.* and go.* on ours only. The checks are sorted by metric, then series.
+// pgotlp_*, otel.* and go.* on ours only. The checks are sorted by metric, then series.
 func Bracket(before, after, ours []Series, o Options) []Check {
 	s := sides{byName(before), byName(after), byName(ours)}
 	names := map[string][]string{} // metric to its series names on any side
@@ -313,7 +313,7 @@ func expectedRule(metric string) string {
 		return ruleQueryCache
 	case strings.HasPrefix(metric, "go_"), strings.HasPrefix(metric, "process_"):
 		return ruleCNPGOnly
-	case strings.HasPrefix(metric, "cnpg_otel_"), strings.HasPrefix(metric, "otel."), strings.HasPrefix(metric, "go."):
+	case strings.HasPrefix(metric, "pgotlp_"), strings.HasPrefix(metric, "otel."), strings.HasPrefix(metric, "go."):
 		return ruleOursOnly
 	}
 

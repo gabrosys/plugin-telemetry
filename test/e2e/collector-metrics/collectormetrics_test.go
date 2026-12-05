@@ -25,8 +25,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/parity"
@@ -40,9 +40,9 @@ const (
 	secondPod    = mainName + "-2"
 	replicaPod   = replicaName + "-1"
 
-	// postgresContainer is CNPG's PostgreSQL container (pkg/specs/pods.go:78 at v1.30.2).
+	// postgresContainer is the name of CNPG's PostgreSQL container.
 	postgresContainer = "postgres"
-	// fencedAnnotation is CNPG's fencing annotation (pkg/utils/labels_annotations.go:238 at v1.30.2).
+	// fencedAnnotation is CNPG's fencing annotation.
 	fencedAnnotation = "cnpg.io/fencedInstances"
 
 	builtinPrefix  = "cnpg_collector_"
@@ -54,11 +54,10 @@ const (
 	freshPoll      = 500 * time.Millisecond
 
 	fencedFrozen = "fenced-frozen"
-	// primaryOnlyOnStandby: CNPG sets sync_replicas{observed} and the backup timestamps only on a primary
-	// (v1.30.2 pkg/management/postgres/webserver/metricserver/pg_collector.go:445-457) and
-	// manual_switchover_required only on the current primary (internal/management/controller/instance_controller.go:1034-1040).
+	// primaryOnlyOnStandby: CNPG sets sync_replicas{observed} and the backup timestamps only on a primary and
+	// manual_switchover_required only on the current primary.
 	primaryOnlyOnStandby = "primary-only-on-standby"
-	// notInCNPG130: CNPG exports replicas_diverged from main 841c7be08 (pg_collector.go:215-222) and not in 1.30.
+	// notInCNPG130: CNPG 1.30 does not export replicas_diverged.
 	notInCNPG130     = "not-in-cnpg-1.30"
 	replicasDiverged = "replicas_diverged"
 )
@@ -81,9 +80,8 @@ var selfMeasuring = func() []string {
 	return out
 }()
 
-// tallied is CNPG's list of built-in series on PostgreSQL 18 (pg_collector.go:112-272, 320-393 and wal.go:36-61,
-// 151-222 at v1.30.2, plus replicas_diverged from main), by metric without the cnpg_collector_ prefix and, for the
-// three metrics with a value label, by that label.
+// tallied is CNPG's list of built-in series on PostgreSQL 18, by metric without the cnpg_collector_ prefix and,
+// for the three metrics with a value label, by that label.
 var tallied = slices.Concat([]string{
 	"up", "postgres_version",
 	"pg_wal{count}", "pg_wal{size}", "pg_wal{min}", "pg_wal{max}", "pg_wal{keep}", "pg_wal{slots_max}",
@@ -94,8 +92,8 @@ var tallied = slices.Concat([]string{
 	"replica_mode", "fencing_on", "manual_switchover_required", "nodes_used", "lo_pages",
 }, stayZero, selfMeasuring)
 
-// frozenMetrics are the PostgreSQL-derived metrics CNPG keeps at their last value on a fenced instance
-// (pg_collector.go:402-409 at v1.30.2); sync_replicas{observed} is checked by series (observedSeries).
+// frozenMetrics are the PostgreSQL-derived metrics CNPG keeps at their last value on a fenced instance;
+// sync_replicas{observed} is checked by series (observedSeries).
 var frozenMetrics = []string{
 	"up", "pg_wal", "pg_wal_archive_status", "wal_records", "wal_fpi", "wal_bytes", "wal_buffers_full",
 	"postgres_version", "lo_pages",
@@ -104,8 +102,7 @@ var frozenMetrics = []string{
 const observedSeries = builtinPrefix + `sync_replicas{value="observed"}`
 
 // setupSQL fills cm-main so that wal_fpi, wal_buffers_full, lo_pages and pg_wal_archive_status{done} are non-zero.
-// The last CHECKPOINT leaves few dirty buffers for the spread checkpoint cm-replica's pg_basebackup waits for
-// (pkg/management/postgres/join.go:56-61 at v1.30.2).
+// The last CHECKPOINT leaves few dirty buffers for the spread checkpoint cm-replica's pg_basebackup waits for.
 var setupSQL = []string{
 	"CREATE TABLE cm (i int)",
 	"INSERT INTO cm SELECT generate_series(1, 200000)",
@@ -176,7 +173,7 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		cfg    *rest.Config
 		reader *framework.CollectorReader
 		ns     string
-		index  = parity.QueryIndex(queries.Builtin())
+		index  = parity.QueryIndex(builtin.Queries())
 		counts = tally{ours: map[string]bool{}, cnpg: map[string]bool{}}
 	)
 
@@ -290,9 +287,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		replica := cl.Spec.ReplicaCluster != nil && ptr.Deref(cl.Spec.ReplicaCluster.Enabled, false)
 		primary := cl.Status.CurrentPrimary == pod && !replica
 		skip := map[string]string{}
-		named := []string{queries.KeyLOPages, queries.KeyPGWAL, queries.KeyArchiveStatus, queries.KeyStatWAL}
+		named := []string{builtin.KeyLOPages, builtin.KeyPGWAL, builtin.KeyArchiveStatus, builtin.KeyStatWAL}
 		if primary {
-			named = append(named, queries.KeySyncObserved)
+			named = append(named, builtin.KeySyncObserved)
 		} else {
 			skip[observedSeries] = primaryOnlyOnStandby
 			for _, m := range backupTimestamps {

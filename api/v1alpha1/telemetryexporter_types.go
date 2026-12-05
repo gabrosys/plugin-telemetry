@@ -166,7 +166,7 @@ type MetricsSpec struct {
 	MaxPointsPerRequest *int32 `json:"maxPointsPerRequest,omitempty"`
 
 	// UseClusterMonitoring loads the queries listed in the Cluster's spec.monitoring.customQueriesConfigMap
-	// and spec.monitoring.customQueriesSecret, as CloudNativePG does. The default is true. The plugin's
+	// and spec.monitoring.customQueriesSecret. The default is true. The plugin's
 	// own built-in queries load either way.
 	//
 	// +optional

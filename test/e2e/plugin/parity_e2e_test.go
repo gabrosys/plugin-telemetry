@@ -19,18 +19,19 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/gabrosys/pgotlp/queries"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/parity"
 )
 
 const (
-	// cnpgQueriesTTL is CNPG's default metricsQueriesTTL (api/v1/cluster_types.go:2465-2471 at v1.30.2).
+	// cnpgQueriesTTL is CNPG's default metricsQueriesTTL.
 	cnpgQueriesTTL = 30 * time.Second
-	// cnpgDefaultMonitoring is the ConfigMap of CNPG's default queries in the Cluster's namespace, key queries
-	// (api/v1/cluster_defaults.go:36-44 at v1.30.2).
+	// cnpgDefaultMonitoring is the ConfigMap of CNPG's default queries in the Cluster's namespace, key queries.
 	cnpgDefaultMonitoring = "cnpg-default-monitoring"
 	cnpgUpdated           = "cnpg_last_update_timestamp"
 	parityPoll            = 500 * time.Millisecond
@@ -146,7 +147,7 @@ func parityIndex(ctx context.Context, t parityTarget) map[string][]string {
 	var defaults corev1.ConfigMap
 	Expect(t.c.Get(ctx, client.ObjectKey{Namespace: t.ns, Name: cnpgDefaultMonitoring}, &defaults)).To(Succeed())
 	Expect(defaults.Data).To(HaveKey(queriesKey))
-	sets := []queries.UserQueries{queries.Builtin(), parse([]byte(defaults.Data[queriesKey]), cnpgDefaultMonitoring)}
+	sets := []queries.UserQueries{builtin.Queries(), parse([]byte(defaults.Data[queriesKey]), cnpgDefaultMonitoring)}
 
 	for _, file := range []string{"configmap-base.yaml", "configmap-base-edited.yaml", "configmap-added.yaml", "configmap-added-edited.yaml"} {
 		cm := configMap(t.ns, file)

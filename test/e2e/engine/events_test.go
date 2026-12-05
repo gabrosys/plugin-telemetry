@@ -19,10 +19,10 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/gabrosys/plugin-telemetry/internal/scheduler"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/pgotlp/settings"
+	"github.com/gabrosys/pgotlp/test/pgtest"
+
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
-	"github.com/gabrosys/plugin-telemetry/test/pgtest"
 )
 
 // The event query of testdata/events.yaml and the table it reads.
@@ -272,6 +272,6 @@ func itExportsEvents() {
 		}
 
 		// The next spec reads the new process's exports; every job of its first plan has run by then.
-		sleepUntil(ctx, proc.started.Add(scheduler.MaxInitialDelay+slack))
+		sleepUntil(ctx, proc.started.Add(maxInitialDelay+slack))
 	}, SpecTimeout(4*time.Minute))
 }

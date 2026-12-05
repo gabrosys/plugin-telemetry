@@ -91,8 +91,8 @@ spec:
                               additionalProperties:
                                 type: number
                               description: |-
-                                MetricsMapping is the spelling CloudNativePG's documentation uses. It is ignored, because
-                                CloudNativePG's code reads only metric_mapping.
+                                MetricsMapping, a spelling found in CloudNativePG's documentation, is accepted and ignored: only
+                                metric_mapping maps values.
                               maxProperties: 256
                               type: object
                             name:
@@ -101,9 +101,8 @@ spec:
                                 also ends in _milliseconds.
                               type: string
                             pg_version:
-                              description: |-
-                                PgVersion is parsed and ignored, as in CloudNativePG, whose collector never uses it. A range that
-                                does not parse gets a load warning.
+                              description: PgVersion is parsed and ignored. A range
+                                that does not parse gets a load warning.
                               type: string
                             usage:
                               description: |-

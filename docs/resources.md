@@ -39,13 +39,13 @@ Setup: one `TelemetryExporter` with `spec.metrics.interval: 30s` and nothing els
 | `rssBytes` | 15581184 B | 16289792 B | 18571264 B | | |
 | Mean CPU | | 725512 nanocores (0.7m) | | <= 10000000 | yes |
 
-The sidecar exported 415 series, skipped no query run (`cnpg_otel_query_runs_total{outcome="skipped"}` delta 0) and did not restart. Min to max span 3.0 MB.
+The sidecar exported 415 series, skipped no query run (`pgotlp_query_runs_total{outcome="skipped"}` delta 0) and did not restart. Min to max span 3.0 MB.
 
 ## Sidecar at maxSeriesTotal 50000
 
 `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=maxSeriesTotal` writes `bin/measure/series-v1.30.1.json`.
 
-Setup: a `MetricQuerySet` `synthetic` of five queries, each returning 4800 rows with two labels, a counter and a gauge (9600 series each), loaded through `spec.metrics.querySets` on a `TelemetryExporter` with `spec.metrics.interval: 30s`; one peer Cluster with one instance and the default sidecar resources. With CNPG's default queries the sidecar held 48415 series, under the default `maxSeriesTotal` of 50000. The spec waits until `cnpg_otel_series` reaches 48000, 2 more minutes, then reads usage every 15 s for 10 minutes. The spec reads the limit from the default (`podpatch.ParseParams(nil)`), so it follows the default.
+Setup: a `MetricQuerySet` `synthetic` of five queries, each returning 4800 rows with two labels, a counter and a gauge (9600 series each), loaded through `spec.metrics.querySets` on a `TelemetryExporter` with `spec.metrics.interval: 30s`; one peer Cluster with one instance and the default sidecar resources. With CNPG's default queries the sidecar held 48415 series, under the default `maxSeriesTotal` of 50000. The spec waits until `pgotlp_series` reaches 48000, 2 more minutes, then reads usage every 15 s for 10 minutes. The spec reads the limit from the default (`podpatch.ParseParams(nil)`), so it follows the default.
 
 ### Result at 64Mi: missed, twice
 
@@ -139,7 +139,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ## Per-row conversion and batching
 
-`mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ | tee bin/measure/bench.txt` (24 s). One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.2's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map, kept as history:
+`mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./queries/ | tee bin/measure/bench.txt`, run in pgotlp (24 s). One operation converts one row with `(*Definition).RowSamples`; cases `pg_settings` and `pg_stat_database` use CNPG v1.30.2's default queries, `synthetic` has the shape of the 50000-series run (two labels, a counter, a gauge) and `histogram` that of `process_idle_seconds` (one label, 11 buckets). Median of 5 runs without the pooled map:
 
 | Case | ns/op | B/op | allocs/op | samples/op | B per sample |
 |---|---|---|---|---|---|
@@ -150,7 +150,7 @@ The sixth watch per sidecar is the kubelet's. A single-Cluster check (the same s
 
 ### Allocation
 
-The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (`internal/queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op.
+The sidecar missed its memory target at 64Mi, so the case with the largest B/op per sample picks the site. That is `histogram` (5464 B), where every array scan built a `pgtype.Map` (`pgtype.NewMap()`). `scanArray` takes the map from a `sync.Pool` (pgotlp `queries/histogram.go`). With the pooled map, and no other change, the histogram case was 5124 ns/op, 4540 B/op and 102 allocs/op.
 
 At v0.5.0 (median of 5 runs):
 
@@ -167,19 +167,19 @@ The other cases allocate about 300 B per sample, which is the sample and its lab
 
 ### Batching
 
-Pipelined batches are not needed. `skippedRuns` is 0 in `sidecar-v1.30.1.json` (`cnpg_otel_query_runs_total{outcome="skipped"}` delta over the 10 minute window), and the sidecar's mean CPU is 0.7m against the 10m target. At 0.7 us per synthetic row, converting the 24200 rows of a 48415-series collection takes about 17 ms.
+Pipelined batches are not needed. `skippedRuns` is 0 in `sidecar-v1.30.1.json` (`pgotlp_query_runs_total{outcome="skipped"}` delta over the 10 minute window), and the sidecar's mean CPU is 0.7m against the 10m target. At 0.7 us per synthetic row, converting the 24200 rows of a 48415-series collection takes about 17 ms.
 
 ## Pod shutdown
 
 The sidecar is a native sidecar, so it stops only after `postgres` has stopped. PostgreSQL's smart shutdown waits for every open session, and CloudNativePG falls back to a fast shutdown only after `smartShutdownTimeout`, 180 s by default (CloudNativePG v1.30.2 `api/v1/cluster_funcs.go` `GetSmartShutdownTimeout`). A sidecar that keeps idle sessions open between runs holds the smart shutdown to the full 180 s (182.5 s measured from the smart request to the fast one), against 0.18 s for the same Cluster without the plugin (measured on kind with CloudNativePG v1.30.1 and PostgreSQL 18.7, one instance). Idle sessions also make PostgreSQL refuse `DROP DATABASE` without `FORCE`, `CREATE DATABASE ... TEMPLATE`, `ALTER DATABASE ... RENAME` and `ALTER DATABASE ... SET TABLESPACE` on the database they are in, with SQLSTATE 55006. CloudNativePG's `Database` resource drops without `FORCE` (CloudNativePG v1.30.2 `internal/management/controller/database_controller_sql.go` `dropDatabase`).
 
-The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends (`internal/pg/pool.go` `Pool`), as CloudNativePG's exporter does with `SetMaxIdleConns(0)` (CloudNativePG v1.30.2 `pkg/management/postgres/pool/pool.go`). A smart shutdown therefore waits only for the query runs and the facts round in flight. A query run has a deadline of the query timeout plus 2 s from when it has its connection (`internal/executor/executor.go` `RunTimeout`), 12 s with the default 10 s query timeout. A facts round has a deadline of the 5 s connect timeout plus two query runs (`internal/engine/engine.go` `FactsTimeout`), 29 s with the defaults. Once the shutdown has started, PostgreSQL refuses new sessions, so no new run or round joins the wait.
+The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends (pgotlp `pg/pool.go` `Pool`), as CloudNativePG's exporter does with `SetMaxIdleConns(0)` (CloudNativePG v1.30.2 `pkg/management/postgres/pool/pool.go`). A smart shutdown therefore waits only for the query runs and the facts round in flight. A query run has a deadline of the query timeout plus 2 s from when it has its connection (pgotlp `executor/executor.go` `RunTimeout`), 12 s with the default 10 s query timeout. A facts round has a deadline of the 5 s connect timeout plus two query runs (pgotlp `engine/engine.go` `FactsTimeout`), 29 s with the defaults. Once the shutdown has started, PostgreSQL refuses new sessions, so no new run or round joins the wait.
 
 Cost of a connection per run:
 
 - One connection per query run per database, and one per facts round. `spec.metrics.limits.maxConnections` caps how many are open at once.
 - A new session took about 1.7 ms, measured on bare PostgreSQL 18.7 over a local socket with `trust` authentication (AMD Ryzen 7 5800X). On the same setup, a new session that runs 11 monitoring queries took 5.7 ms, against 1.5 ms on a session that was already open. Password mode adds a SCRAM exchange to each connection.
-- Each release waits for the backend to exit, one round trip plus the backend's exit. On a server that does not answer, it gives up after 2 s (`internal/pg/pool.go` `closeTimeout`), and the ping it sends first can run 2 s past that (`internal/pg/config.go` `cancelDeadlineDelay`), about 4 s in all.
+- Each release waits for the backend to exit, one round trip plus the backend's exit. On a server that does not answer, it gives up after 2 s (pgotlp `pg/pool.go` `closeTimeout`), and the ping it sends first can run 2 s past that (pgotlp `pg/config.go` `cancelDeadlineDelay`), about 4 s in all.
 - With `log_connections` and `log_disconnections` on, each connection logs up to four lines on PostgreSQL 18 (connection received, authenticated and authorized, then the disconnection). The authenticated line appears only for authentication methods that log it, and PostgreSQL 17 and earlier log fewer lines per connection. Both settings are off by default and CloudNativePG v1.30.2 does not set them.
 
 The spec `test/e2e/resilience/shutdown_test.go` deletes the Pod of a one-instance Cluster with the plugin and asserts that the `postgres` container stops within 60 s of the delete. In the current runs, on CloudNativePG v1.30.1 and main, the container stopped within 1 s of the delete (its finish time is recorded to the second).
@@ -208,5 +208,5 @@ The `e2e` workflow runs `make measure` by hand: choose the suite `measure`, opti
 | Sidecar at 50000 series | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=maxSeriesTotal` | 787 s (96Mi); earlier: 643 s and 775 s (64Mi), 778 s and 829 s (the earlier 96Mi runs) |
 | Plugin with 1000 Clusters | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=plugin` | 1592 s |
 | Watches | `make measure CNPG_VERSION=v1.30.1 E2E_FOCUS=watches` | 3738 s |
-| Per-row cost | `mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./internal/queries/ \| tee bin/measure/bench.txt` | 24 s |
+| Per-row cost | `mkdir -p bin/measure && go test -run '^$' -bench '^BenchmarkRowSamples$' -benchmem -count 5 ./queries/ \| tee bin/measure/bench.txt`, in pgotlp | 24 s |
 | Pod shutdown | `make e2e-resilience CNPG_VERSION=v1.30.1 E2E_FOCUS='smart shutdown'` | 34 s (26 s on main) |

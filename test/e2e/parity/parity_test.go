@@ -14,7 +14,9 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricpb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/pgotlp/queries"
+
+	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/parity"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
@@ -121,7 +123,7 @@ func index() map[string][]string {
 	qs, err := queries.Parse([]byte(testQueries))
 	Expect(err).NotTo(HaveOccurred())
 
-	return parity.QueryIndex(queries.Builtin(), qs)
+	return parity.QueryIndex(builtin.Queries(), qs)
 }
 
 func ourLines() []otlp.Line {
@@ -315,8 +317,8 @@ var _ = Describe("QueryIndex", func() {
 		Expect(idx).To(HaveKeyWithValue("cnpg_pg_stat_database_xact_commit", []string{"pg_stat_database"}))
 		Expect(idx).To(HaveKeyWithValue("cnpg_e2e_base_one", []string{"e2e_base"}))
 		Expect(idx).To(HaveKeyWithValue("cnpg_e2e_base_renamed", []string{"e2e_base"}))
-		Expect(idx).To(HaveKeyWithValue("cnpg_collector_lo_pages", []string{queries.KeyLOPages}))
-		Expect(idx).To(HaveKeyWithValue("cnpg_collector_pg_wal", []string{queries.KeyPGWAL}))
+		Expect(idx).To(HaveKeyWithValue("cnpg_collector_lo_pages", []string{builtin.KeyLOPages}))
+		Expect(idx).To(HaveKeyWithValue("cnpg_collector_pg_wal", []string{builtin.KeyPGWAL}))
 		Expect(idx).NotTo(HaveKey("cnpg_pg_stat_database_datname"))
 	})
 })
@@ -490,8 +492,8 @@ var _ = Describe("Bracket", func() {
 		for metric, equivalent := range map[string]string{
 			"cnpg_cache_hits":            "none",
 			"cnpg_cache_miss":            "none",
-			"cnpg_last_error":            "cnpg_otel_query_runs_total",
-			"cnpg_last_update_timestamp": "cnpg_otel_query_last_success_timestamp_seconds",
+			"cnpg_last_error":            "pgotlp_query_runs_total",
+			"cnpg_last_update_timestamp": "pgotlp_query_last_success_timestamp_seconds",
 		} {
 			c := checkOf(checks, metric)
 			Expect(c.Verdict).To(Equal("expected"), metric)
@@ -499,7 +501,7 @@ var _ = Describe("Bracket", func() {
 			Expect(c.Detail).To(ContainSubstring("ours: "+equivalent), metric)
 		}
 		Expect(checkOf(checks, "go_goroutines").Verdict).To(Equal("expected"))
-		Expect(checkOf(checks, "cnpg_otel_series").Verdict).To(Equal("expected"))
+		Expect(checkOf(checks, "pgotlp_series").Verdict).To(Equal("expected"))
 		Expect(checkOf(checks, "go.memory.used").Verdict).To(Equal("expected"))
 		Expect(checkOf(checks, "otel.sdk.exporter.operation.duration").Verdict).To(Equal("expected"))
 	})
@@ -578,10 +580,10 @@ var _ = Describe("Bracket", func() {
 		})
 
 		It("fails an ours-side metric found in CNPG", func() {
-			text := append(cnpgText(), []byte("# TYPE cnpg_otel_series gauge\ncnpg_otel_series 1\n")...)
+			text := append(cnpgText(), []byte("# TYPE pgotlp_series gauge\npgotlp_series 1\n")...)
 			checks := parity.Bracket(parseCNPG(beforeText(), beforeScrape), parseCNPG(text, afterScrape), ours(), parity.Options{})
 
-			c := checkOf(checks, "cnpg_otel_series")
+			c := checkOf(checks, "pgotlp_series")
 			Expect(c.Verdict).To(Equal("fail"))
 			Expect(c.Detail).To(ContainSubstring("found in CNPG"))
 		})
@@ -705,7 +707,7 @@ var _ = Describe("Markdown", func() {
 
 	It("prints absent for a side without the series", func() {
 		r := row(parity.Markdown("Parity", checks(xactApp, 168)),
-			`cnpg_backends_total{application_name="cnpg_otel_engine",datname="app",state="active",usename="cnpg_metrics_exporter"}`)
+			`cnpg_backends_total{application_name="pgotlp",datname="app",state="active",usename="cnpg_metrics_exporter"}`)
 
 		Expect(r).To(ContainSubstring("| absent |"))
 		Expect(r).To(ContainSubstring("| fail |"))

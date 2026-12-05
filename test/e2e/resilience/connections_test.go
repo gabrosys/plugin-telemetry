@@ -36,7 +36,7 @@ const (
 	collectorUp     = "cnpg_collector_up"
 	// reservedSlots covers the exporter's default maxConnections (4), one backend left by a broken connection and 3
 	// superuser sessions of CNPG's instance manager, which take free slots before superuser_reserved_connections. It
-	// opens up to 3 per database and closes them when idle (CNPG v1.30.2 pkg/management/postgres/pool/pool.go:130-131).
+	// opens up to 3 per database and closes them when idle.
 	reservedSlots = "8"
 	// maxSlots leaves 25 - 3 (superuser_reserved_connections) - 8 = 14 slots for the filler.
 	maxSlots = "25"

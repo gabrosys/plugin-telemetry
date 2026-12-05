@@ -1,5 +1,4 @@
-cluster: e2e
-namespace: e2e
+metricPrefix: cnpg_
 postgres:
   host: {{ printf "%q" .PostgresHost }}
   port: {{ .PostgresPort }}
@@ -24,5 +23,3 @@ events:
   sources:
     - events.yaml
   endpoint: {{ printf "%q" .LogsEndpoint }}
-resourceAttributes:
-  e2e.suite: engine

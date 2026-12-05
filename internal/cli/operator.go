@@ -12,9 +12,10 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/internal/identity"
 	"github.com/gabrosys/plugin-telemetry/internal/operator"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
 
 var errNoNamespace = errors.New("namespace is empty: set --namespace or POD_NAMESPACE")

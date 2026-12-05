@@ -45,7 +45,7 @@ func fixtureEntries(dir string, run func(file string) TableEntry) []TableEntry {
 var _ = Describe("the CRDs", Ordered, func() {
 	var strict client.Client
 
-	// dryRun applies the fixture the way kubectl does: server-side dry-run with strict field validation.
+	// dryRun applies the fixture as a server-side dry run with strict field validation.
 	dryRun := func(ctx SpecContext, ns string, raw []byte) (*unstructured.Unstructured, error) {
 		obj := &unstructured.Unstructured{}
 		Expect(yaml.Unmarshal(raw, &obj.Object)).To(Succeed())

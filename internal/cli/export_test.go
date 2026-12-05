@@ -6,12 +6,16 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
+	"github.com/gabrosys/pgotlp/engine"
+
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
 )
 
 // FormatSamples is formatSamples.
 var FormatSamples = formatSamples
+
+// FileOptions is fileOptions.
+var FileOptions = fileOptions
 
 // SnapshotTimeout is snapshotTimeout.
 const SnapshotTimeout = snapshotTimeout

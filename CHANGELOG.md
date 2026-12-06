@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.0...v0.8.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update module go.opentelemetry.io/contrib/instrumentation/runtime to v0.73.0 ([#35](https://github.com/gabrosys/plugin-telemetry/issues/35)) ([a5740e4](https://github.com/gabrosys/plugin-telemetry/commit/a5740e40097ae5ad5adb0359698c5f31dfd33426))
+
 ## [0.8.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.2...v0.8.0) (2026-12-06)
 
 

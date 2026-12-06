@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.2...v0.8.0) (2026-12-06)
+
+
+### Features
+
+* **engine:** run the engine on pgotlp ([#36](https://github.com/gabrosys/plugin-telemetry/issues/36)) ([c0858d3](https://github.com/gabrosys/plugin-telemetry/commit/c0858d38892df04e7baf528da89a27282c6f94fb))
+
 ## [0.7.2](https://github.com/gabrosys/plugin-telemetry/compare/v0.7.1...v0.7.2) (2026-12-03)
 
 

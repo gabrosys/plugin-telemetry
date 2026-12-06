@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
+	"github.com/gabrosys/pgotlp/export"
+	"github.com/gabrosys/pgotlp/selfmetrics"
+	"github.com/gabrosys/pgotlp/settings"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -16,12 +19,11 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/clock"
 
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
-	"github.com/gabrosys/plugin-telemetry/internal/export"
-	"github.com/gabrosys/plugin-telemetry/internal/selfmetrics"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
+	"github.com/gabrosys/plugin-telemetry/internal/metadata"
+	"github.com/gabrosys/plugin-telemetry/internal/pluginmetrics"
+	"github.com/gabrosys/plugin-telemetry/internal/sidecar"
 	"github.com/gabrosys/plugin-telemetry/internal/version"
 )
 
@@ -48,6 +50,9 @@ const (
 
 const pluginServiceName = "plugin-telemetry"
 
+// scopeName is the instrumentation scope of the plugin's metrics.
+const scopeName = "github.com/gabrosys/plugin-telemetry"
+
 var errNoFiles = errors.New("the plugin's metrics exporter reads no files")
 
 // PluginMetrics holds the plugin's self-metrics. A nil *PluginMetrics records nothing.
@@ -68,8 +73,9 @@ type PluginMetrics struct {
 // registered on a MeterProvider that only Run reads.
 func NewPluginMetrics() *PluginMetrics {
 	m := &PluginMetrics{reader: sdkmetric.NewManualReader(), stats: selfmetrics.NewStats()}
-	m.mp = selfmetrics.NewMeterProvider(m.reader)
-	meter := m.mp.Meter(export.ScopeName, metric.WithInstrumentationVersion(version.Version))
+	single := sdkmetric.Stream{Aggregation: sdkmetric.AggregationExplicitBucketHistogram{Boundaries: []float64{}}}
+	m.mp = selfmetrics.NewMeterProvider(m.reader, sdkmetric.NewView(sdkmetric.Instrument{Name: pluginmetrics.HookDuration}, single))
+	meter := m.mp.Meter(scopeName, metric.WithInstrumentationVersion(version.Version))
 	m.initErr = m.register(meter)
 	if err := selfmetrics.RegisterExport(meter, m.stats); err != nil {
 		m.initErr = errors.Join(m.initErr, fmt.Errorf("register export metrics: %w", err))
@@ -82,7 +88,7 @@ func NewPluginMetrics() *PluginMetrics {
 // catalogue entries.
 func (m *PluginMetrics) register(meter metric.Meter) error {
 	defs := map[string]selfmetrics.Metric{}
-	for _, def := range selfmetrics.ByComponent(selfmetrics.ComponentPlugin) {
+	for _, def := range pluginmetrics.Catalogue() {
 		defs[def.Name] = def
 	}
 	var errs []error
@@ -93,12 +99,12 @@ func (m *PluginMetrics) register(meter metric.Meter) error {
 		}
 		return c
 	}
-	m.hookCalls = counter(selfmetrics.HookCalls)
-	m.reconciles = counter(selfmetrics.IdentityReconciles)
-	h, err := meter.Float64Histogram(selfmetrics.HookDuration, metric.WithUnit(defs[selfmetrics.HookDuration].Unit),
-		metric.WithDescription(defs[selfmetrics.HookDuration].Description))
+	m.hookCalls = counter(pluginmetrics.HookCalls)
+	m.reconciles = counter(pluginmetrics.IdentityReconciles)
+	h, err := meter.Float64Histogram(pluginmetrics.HookDuration, metric.WithUnit(defs[pluginmetrics.HookDuration].Unit),
+		metric.WithDescription(defs[pluginmetrics.HookDuration].Description))
 	if err != nil {
-		errs = append(errs, fmt.Errorf("create histogram %s: %w", selfmetrics.HookDuration, err))
+		errs = append(errs, fmt.Errorf("create histogram %s: %w", pluginmetrics.HookDuration, err))
 	}
 	m.duration = h
 
@@ -136,8 +142,7 @@ func (m *PluginMetrics) IdentityReconcile(ctx context.Context, err error) {
 // reasonUnknown is the reason of an error with no known cause.
 const reasonUnknown = "Unknown"
 
-// apiReasons are the reasons the API defines (apimachinery v0.37.2 pkg/apis/meta/v1/types.go:919-1067, bar
-// Unknown), which bound the reason attribute.
+// apiReasons are the status reasons metav1 defines, but Unknown; they bound the reason attribute.
 var apiReasons = map[metav1.StatusReason]struct{}{
 	metav1.StatusReasonUnauthorized:          {},
 	metav1.StatusReasonForbidden:             {},
@@ -190,11 +195,11 @@ func (m *PluginMetrics) Run(ctx context.Context, s settings.Exporter) error {
 	}
 
 	rnd := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())) //nolint:gosec // jitter, not security
-	instance, err := export.Instance(os.Getenv, os.Hostname)
+	instance, err := sidecar.Instance(os.Getenv, os.Hostname)
 	if err != nil {
 		log.FromContext(ctx).Info("naming the instance unknown", "error", err.Error())
 	}
-	loop := export.NewLoop(m.reader, pluginResource(os.Getenv, instance), clock.RealClock{}, rnd, m.stats, exp, s.Interval, s.MaxPointsPerRequest)
+	loop := export.NewLoop(m.reader, pluginResource(os.Getenv, instance), rnd, m.stats, exp, s.Interval, s.MaxPointsPerRequest)
 
 	runErr := loop.Run(ctx)
 	if err := m.mp.Shutdown(context.WithoutCancel(ctx)); err != nil {
@@ -234,8 +239,9 @@ func MetricsExporter(endpoint string, interval time.Duration) (settings.Exporter
 		return settings.Exporter{}, false, nil
 	}
 
+	// Validate also checks the PostgreSQL settings, which the plugin does not use.
 	s := settings.Defaults()
-	s.Cluster = pluginServiceName
+	s.Postgres.Host, s.Postgres.User = metadata.SocketDir, metadata.MetricsExporterRole
 	s.Exporter.Endpoint = clusterconfig.SignalURL(endpoint)
 	s.Exporter.Interval = interval
 	s.Exporter.Timeout = settings.DefaultExporterTimeout(interval)

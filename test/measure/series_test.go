@@ -12,10 +12,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 )
@@ -108,7 +109,7 @@ var _ = Describe("the telemetry container at maxSeriesTotal 50000", Ordered, fun
 			if err != nil {
 				return false, err
 			}
-			p, ok := otlp.Last(otlp.ForResource(lines, "k8s.pod.name", podKey.Name), "cnpg_otel_series", nil)
+			p, ok := otlp.Last(otlp.ForResource(lines, "k8s.pod.name", podKey.Name), "pgotlp_series", nil)
 
 			return ok && p.Value >= seriesFloor, nil
 		}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(statePoll).Should(BeTrue(), "series reach 48000")
@@ -125,11 +126,11 @@ var _ = Describe("the telemetry container at maxSeriesTotal 50000", Ordered, fun
 		lines, err := reader.Since(ctx, start)
 		Expect(err).NotTo(HaveOccurred())
 		lines = otlp.ForResource(lines, "k8s.pod.name", podKey.Name)
-		points := otlp.Points(lines, "cnpg_otel_series")
+		points := otlp.Points(lines, "pgotlp_series")
 
 		m := seriesMeasurement{
 			CNPGVersion:  env.CNPGVersion,
-			ExportErrors: counterDelta(lines, "cnpg_otel_exports_total", map[string]string{"outcome": "error"}), Samples: len(readings),
+			ExportErrors: counterDelta(lines, "pgotlp_exports_total", map[string]string{"outcome": "error"}), Samples: len(readings),
 			RestartsBefore: before, RestartsAfter: framework.SidecarRestarts(&pod), LastTerminationReason: sidecarTermination(&pod),
 		}
 		if len(points) > 0 {

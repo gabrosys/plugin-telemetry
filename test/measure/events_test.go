@@ -14,10 +14,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/framework"
 	"github.com/gabrosys/plugin-telemetry/test/e2e/otlp"
 )
@@ -28,9 +29,9 @@ const (
 	eventPause    = 2 // seconds each run holds its held rows
 	unreachableTo = "http://127.0.0.1:1/v1/logs"
 
-	queueBytes   = "cnpg_otel_event_queue_bytes"
-	eventDropped = "cnpg_otel_event_records_dropped_total"
-	eventRunsSum = "cnpg_otel_event_runs_total"
+	queueBytes   = "pgotlp_event_queue_bytes"
+	eventDropped = "pgotlp_event_records_dropped_total"
+	eventRunsSum = "pgotlp_event_runs_total"
 )
 
 // eventShape is the rows of an event query: payload bytes of text besides ts and n (none when 0), held rows
@@ -151,8 +152,8 @@ func measureEvents(ctx SpecContext, shape eventShape) {
 		lines, err := reader.Since(ctx, time.Time{})
 		g.Expect(err).NotTo(HaveOccurred())
 		lines = otlp.ForResource(lines, "k8s.pod.name", podKey.Name)
-		series, ok := otlp.Last(lines, "cnpg_otel_series", nil)
-		g.Expect(ok).To(BeTrue(), "cnpg_otel_series")
+		series, ok := otlp.Last(lines, "pgotlp_series", nil)
+		g.Expect(ok).To(BeTrue(), "pgotlp_series")
 		g.Expect(series.Value).To(BeNumerically(">=", seriesFloor), "series")
 		queued, ok := otlp.Last(lines, queueBytes, nil)
 		g.Expect(ok).To(BeTrue(), queueBytes)
@@ -180,7 +181,7 @@ func measureEvents(ctx SpecContext, shape eventShape) {
 		Samples:        len(readings), RestartsBefore: before, RestartsAfter: framework.SidecarRestarts(&pod),
 		LastTerminationReason: sidecarTermination(&pod),
 	}
-	if series, ok := otlp.Last(lines, "cnpg_otel_series", nil); ok {
+	if series, ok := otlp.Last(lines, "pgotlp_series", nil); ok {
 		m.Series = series.Value
 	}
 	var queued []uint64

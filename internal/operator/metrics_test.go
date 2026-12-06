@@ -18,10 +18,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/gabrosys/pgotlp/settings"
+	"github.com/gabrosys/pgotlp/test/otlptest"
+
 	"github.com/gabrosys/plugin-telemetry/internal/identity"
 	"github.com/gabrosys/plugin-telemetry/internal/operator"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
-	"github.com/gabrosys/plugin-telemetry/test/otlptest"
 )
 
 // metricByName collects m and returns the metric called name.
@@ -236,7 +237,7 @@ var _ = Describe("PluginMetrics", func() {
 			for _, sm := range rm.GetScopeMetrics() {
 				for _, met := range sm.GetMetrics() {
 					names = append(names, met.GetName())
-					if met.GetName() != "cnpg_otel_exports_total" {
+					if met.GetName() != "pgotlp_exports_total" {
 						continue
 					}
 					for _, dp := range met.GetSum().GetDataPoints() {
@@ -249,8 +250,8 @@ var _ = Describe("PluginMetrics", func() {
 			}
 		}
 		Expect(names).To(ContainElements(
-			"cnpg_otel_exports_total",
-			"cnpg_otel_last_export_success_timestamp_seconds",
+			"pgotlp_exports_total",
+			"pgotlp_last_export_success_timestamp_seconds",
 			"otel.sdk.exporter.metric_data_point.exported",
 			"otel.sdk.exporter.operation.duration",
 		))

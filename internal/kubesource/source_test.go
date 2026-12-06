@@ -18,10 +18,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	clocktesting "k8s.io/utils/clock/testing"
 
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/sources"
+
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
-	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 var _ = Describe("Source", func() {
@@ -134,10 +135,36 @@ var _ = Describe("Source", func() {
 		ready()
 		s, data, err := src.Settings()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(s.Cluster).To(Equal("pg"))
-		Expect(s.Namespace).To(Equal("ns"))
+		Expect(s.MetricPrefix).To(Equal("cnpg_"))
 		Expect(s.Exporter.Endpoint).To(HavePrefix("http://c:4318"))
 		Expect(data).NotTo(BeEmpty())
+		Expect(src.ResourceAttributes()).To(BeNil())
+	})
+
+	It("keeps the resource attributes of the last settings that built, and puts them in the bytes", func() {
+		start()
+		fw.set("clusters", "pg", enabledCluster(map[string]any{}))
+		attrs := func(v string) map[string]any {
+			return map[string]any{
+				"exporter":           map[string]any{"endpoint": "http://c:4318"},
+				"resourceAttributes": map[string]any{"deployment.environment": v},
+			}
+		}
+		fw.set("telemetryexporters", "default", exporter(attrs("prod")))
+		_, prod, err := src.Settings()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(src.ResourceAttributes()).To(Equal(map[string]string{"deployment.environment": "prod"}))
+
+		fw.set("telemetryexporters", "default", exporter(attrs("test")))
+		_, test, err := src.Settings()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(src.ResourceAttributes()).To(Equal(map[string]string{"deployment.environment": "test"}))
+		Expect(test).NotTo(Equal(prod))
+
+		fw.set("telemetryexporters", "default", nil)
+		_, _, err = src.Settings()
+		Expect(err).To(MatchError(engine.ErrNoConfiguration))
+		Expect(src.ResourceAttributes()).To(Equal(map[string]string{"deployment.environment": "test"}))
 	})
 
 	DescribeTable("returns ErrNotReady, not ErrNoConfiguration, while an input has not synced",
@@ -899,7 +926,7 @@ var _ = Describe("Source with EventQuerySets", func() {
 			{Source: "eventqueryset/aa", Outcome: sources.OutcomeOK, Duplicates: []string{"k"}},
 		}))
 
-		metrics := sources.NewLoader(src.ReadFile, s.Sources, src.Sensitive).Load()
+		metrics := sources.NewLoader(src.ReadFile, s.Sources, src.Sensitive, nil).Load()
 		for _, st := range metrics.Status {
 			Expect(st.Outcome).To(Equal(sources.OutcomeOK), st.Source)
 			Expect(st.Duplicates).To(BeEmpty(), st.Source)

@@ -21,10 +21,11 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/sources"
+
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
-	"github.com/gabrosys/plugin-telemetry/internal/sources"
 )
 
 var _ = Describe("the dynamic watcher", func() {

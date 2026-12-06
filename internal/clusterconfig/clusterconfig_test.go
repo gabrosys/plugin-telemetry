@@ -12,13 +12,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
 	"github.com/gabrosys/plugin-telemetry/internal/clusterconfig"
 	"github.com/gabrosys/plugin-telemetry/internal/podpatch"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
 
-func mustBuild(in clusterconfig.Inputs) settings.Settings {
+func mustBuild(in clusterconfig.Inputs) clusterconfig.Built {
 	GinkgoHelper()
 	s, _, err := clusterconfig.Build(in)
 	Expect(err).NotTo(HaveOccurred())
@@ -36,7 +37,7 @@ var _ = Describe("virtual file names", func() {
 })
 
 var _ = Describe("Build", func() {
-	It("maps a minimal exporter onto settings.Defaults with the Cluster name, namespace and app database", func() {
+	It("maps a minimal exporter onto settings.Defaults with the cnpg_ prefix, the socket, the role and app database", func() {
 		in := newInputs()
 		in.Cluster.Spec.Bootstrap = &apiv1.BootstrapConfiguration{InitDB: &apiv1.BootstrapInitDB{Database: "app"}}
 
@@ -45,11 +46,12 @@ var _ = Describe("Build", func() {
 		Expect(warnings).To(BeEmpty())
 
 		want := settings.Defaults()
-		want.Cluster, want.Namespace = "pg", "ns"
+		want.MetricPrefix = "cnpg_"
+		want.Postgres.Host, want.Postgres.User = "/controller/run", "cnpg_metrics_exporter"
 		want.Postgres.Database = "app"
 		want.Exporter.Endpoint = "http://c:4318/v1/metrics"
 		want.Exporter.Timeout = 10 * time.Second
-		Expect(s).To(Equal(want))
+		Expect(s).To(Equal(clusterconfig.Built{Settings: want}))
 	})
 
 	DescribeTable("picks the application database like CloudNativePG",

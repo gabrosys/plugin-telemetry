@@ -9,10 +9,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/gabrosys/plugin-telemetry/internal/pg"
+	"github.com/gabrosys/pgotlp/settings"
+	"github.com/gabrosys/pgotlp/test/pgtest"
+
 	"github.com/gabrosys/plugin-telemetry/internal/preflight"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
-	"github.com/gabrosys/plugin-telemetry/test/pgtest"
 )
 
 var server *pgtest.Postgres
@@ -20,7 +20,6 @@ var server *pgtest.Postgres
 var _ = BeforeSuite(func(ctx SpecContext) {
 	image := os.Getenv("POSTGRES_IMAGE")
 	Expect(image).NotTo(BeEmpty(), "POSTGRES_IMAGE must name the PostgreSQL image (make test-integration sets it)")
-	pg.ClearEnv()
 
 	var err error
 	server, err = pgtest.Start(ctx, image)

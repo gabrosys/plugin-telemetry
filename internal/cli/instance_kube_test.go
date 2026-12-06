@@ -14,12 +14,13 @@ import (
 	. "github.com/onsi/gomega"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
+	"github.com/gabrosys/pgotlp/engine"
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/internal/builtin"
 	"github.com/gabrosys/plugin-telemetry/internal/cli"
-	"github.com/gabrosys/plugin-telemetry/internal/engine"
 	"github.com/gabrosys/plugin-telemetry/internal/kubesource"
 	"github.com/gabrosys/plugin-telemetry/internal/metadata"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
@@ -32,6 +33,7 @@ type fakeKube struct {
 	started    int
 	panicStart bool // Start panics
 	reads      []string
+	attrs      map[string]string // the resource attributes of the settings
 }
 
 func newFakeKube(config string, files map[string][]byte, mutate func(*settings.Settings)) *fakeKube {
@@ -55,6 +57,8 @@ func (f *fakeKube) Name() string { return "kubernetes" }
 func (*fakeKube) Sensitive(string) bool { return false }
 
 func (*fakeKube) Cluster() (*builtin.Cluster, bool) { return nil, false }
+
+func (f *fakeKube) ResourceAttributes() map[string]string { return f.attrs }
 
 func (f *fakeKube) Settings() (settings.Settings, []byte, error) {
 	s, raw, err := f.base.Settings()
@@ -268,6 +272,7 @@ var _ = Describe("instance in Kubernetes mode", func() {
 		logged, err := os.ReadFile(logFile) //nolint:gosec // a file the spec created
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(logged)).To(ContainSubstring("PGHOST"))
+		Expect(string(logged)).To(ContainSubstring("OTEL_EXPORTER_OTLP_HEADERS"))
 		Expect(string(logged)).NotTo(ContainSubstring(pgValue))
 		Expect(string(logged)).NotTo(ContainSubstring(otelValue))
 	})
@@ -328,6 +333,15 @@ var _ = Describe("instance tools in Kubernetes mode", func() {
 		Expect(gotOptions[0]).To(Equal(kubesource.Options{
 			Namespace: "app", Cluster: "demo", APIServer: "https://10.0.0.1:443", TokenDir: metadata.SidecarTokenDir,
 		}))
+	})
+
+	It("print-config prints the resource attributes of the settings", func() {
+		fk := newFakeKube("engine-unreachable.yaml", nil, nil)
+		fk.attrs = map[string]string{"team": "db", "deployment.environment.name": "prod"}
+		useSnapshot(fk)
+		out, err := execute(context.Background(), "instance", "print-config")
+		Expect(err).To(MatchError(ContainSubstring("connect to PostgreSQL")))
+		Expect(out).To(ContainSubstring("resourceAttributes:\n    deployment.environment.name: prod\n    team: db\n# sources\n"))
 	})
 
 	It("validate reads a snapshot", func() {

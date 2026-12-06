@@ -98,7 +98,7 @@ func Since(lines []Line, t time.Time) []Line {
 }
 
 // ConfigInfo is the metric every export carries once, which marks the export's collection time.
-const ConfigInfo = "cnpg_otel_config_info"
+const ConfigInfo = "pgotlp_config_info"
 
 // ExportTimes returns the collection times of the exports in lines, sorted, from the one ConfigInfo point each carries.
 func ExportTimes(lines []Line) []time.Time {

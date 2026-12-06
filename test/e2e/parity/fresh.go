@@ -9,7 +9,7 @@ import (
 )
 
 // queryInterval is a query's effective run interval, by query, in seconds.
-const queryInterval = "cnpg_otel_query_interval_seconds"
+const queryInterval = "pgotlp_query_interval_seconds"
 
 // Wait says which export FreshExport looks for.
 type Wait struct {

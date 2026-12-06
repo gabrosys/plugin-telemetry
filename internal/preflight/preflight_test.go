@@ -89,16 +89,6 @@ var _ = Describe("Run", func() {
 		Expect(rep.Postgres.Error).NotTo(ContainSubstring("secret"))
 	})
 
-	It("refuses to connect while a PG variable is set", func(ctx SpecContext) {
-		GinkgoT().Setenv("PGAPPNAME", "x")
-		rep := preflight.Run(ctx, preflight.Config{
-			PodTokenDir: GinkgoT().TempDir(),
-			Postgres:    preflight.PostgresConfig{Host: "127.0.0.1", Port: 1, User: "u", Database: "postgres"},
-		})
-		Expect(rep.Postgres.Connected).To(BeFalse())
-		Expect(rep.Postgres.Error).To(ContainSubstring("PGAPPNAME"))
-	})
-
 	It("returns an error for an empty TokenDir", func(ctx SpecContext) {
 		GinkgoT().Chdir(GinkgoT().TempDir())
 		rep := preflight.Run(ctx, preflight.Config{

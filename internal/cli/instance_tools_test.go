@@ -15,8 +15,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/gabrosys/pgotlp/queries"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+
 	"github.com/gabrosys/plugin-telemetry/internal/cli"
-	"github.com/gabrosys/plugin-telemetry/internal/queries"
+	"github.com/gabrosys/plugin-telemetry/internal/sidecar"
 	"github.com/gabrosys/plugin-telemetry/test/fixture"
 )
 
@@ -39,7 +42,34 @@ func testdata(name string) string {
 }
 
 var _ = Describe("instance --config", func() {
+	It("refuses to start without CLUSTER_NAME, naming it, and does not run the engine", func() {
+		GinkgoT().Setenv("CLUSTER_NAME", "")
+		calls := 0
+		DeferCleanup(cli.SetMemlimit(func(func(string) ([]byte, error), func(string) string) (int64, error) {
+			calls++
+			return 1 << 20, nil
+		}))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := execute(ctx, "instance", "--config", testdata("engine-valid.yaml"))
+		Expect(err).To(MatchError("environment variable CLUSTER_NAME: must not be empty"))
+		Expect(ctx.Err()).NotTo(HaveOccurred())
+		Expect(calls).To(BeZero())
+	})
+
+	It("names service.name after CLUSTER_NAME", func() {
+		env := map[string]string{"CLUSTER_NAME": "demo", "NAMESPACE": "db"}
+		getenv := func(k string) string { return env[k] }
+		o, err := cli.FileOptions(testdata("engine-valid.yaml"), getenv)
+		Expect(err).NotTo(HaveOccurred())
+		r := sidecar.Resource(o.Cluster, o.Namespace, nil, getenv, "pg-1")
+		name, ok := r.Set().Value(semconv.ServiceNameKey)
+		Expect(ok).To(BeTrue())
+		Expect(name.AsString()).To(Equal("demo"))
+	})
+
 	It("applies the memory limit and runs the engine until its context ends", func() {
+		GinkgoT().Setenv("CLUSTER_NAME", "demo")
 		calls := 0
 		DeferCleanup(cli.SetMemlimit(func(func(string) ([]byte, error), func(string) string) (int64, error) {
 			calls++
@@ -60,6 +90,7 @@ var _ = Describe("instance --config", func() {
 
 var _ = Describe("instance --config with an unreadable memory limit", func() {
 	It("logs the error at info and runs the engine", func() {
+		GinkgoT().Setenv("CLUSTER_NAME", "demo")
 		DeferCleanup(cli.SetMemlimit(func(func(string) ([]byte, error), func(string) string) (int64, error) {
 			return 0, fmt.Errorf("read /sys/fs/cgroup/memory.max: %w", fs.ErrPermission)
 		}))
@@ -116,6 +147,7 @@ var _ = Describe("instance validate", func() {
 		out, err := execute(context.Background(), "instance", "validate", "--config", testdata("engine-disabled.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out).To(ContainSubstring("warning " + testdata("queries-disabled.yaml") + " empty: disabled: query is empty\n"))
+		Expect(out).To(ContainSubstring("warning " + testdata("queries-disabled.yaml") + " otel_x: disabled: metric names start with cnpg_otel_\n"))
 		Expect(out).NotTo(ContainSubstring("error "))
 	})
 
@@ -211,7 +243,9 @@ var _ = DescribeTable("the paths that connect clear PG* and OTEL_* before connec
 			otelValue = "secret-otel-token"
 		)
 		GinkgoT().Setenv("PGHOST", pgValue)
+		GinkgoT().Setenv("PGSERVICE", "absent-service")
 		GinkgoT().Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization="+otelValue)
+		GinkgoT().Setenv("CLUSTER_NAME", "demo")
 		logFile := filepath.Join(GinkgoT().TempDir(), "log.json")
 		DeferCleanup(cli.SetMemlimit(func(func(string) ([]byte, error), func(string) string) (int64, error) { return 0, nil }))
 
@@ -226,8 +260,10 @@ var _ = DescribeTable("the paths that connect clear PG* and OTEL_* before connec
 		}
 
 		_, pgSet := os.LookupEnv("PGHOST")
+		_, serviceSet := os.LookupEnv("PGSERVICE")
 		_, otelSet := os.LookupEnv("OTEL_EXPORTER_OTLP_HEADERS")
 		Expect(pgSet).To(BeFalse())
+		Expect(serviceSet).To(BeFalse())
 		Expect(otelSet).To(BeFalse())
 
 		logged, err := os.ReadFile(logFile) //nolint:gosec // a file the spec created

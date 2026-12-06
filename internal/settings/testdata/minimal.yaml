@@ -1,3 +1,0 @@
-cluster: pg-main
-exporter:
-  endpoint: http://collector:4318

@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gabrosys/pgotlp/settings"
+
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
-	"github.com/gabrosys/plugin-telemetry/internal/settings"
 )
 
 const (
@@ -175,7 +176,7 @@ func (o otlpEnv) apply(e *settings.Exporter, spec v1alpha1.OTLPExporter) (warnin
 }
 
 // endpoint resolves the signal's ENDPOINT key, used as is, else OTEL_EXPORTER_OTLP_ENDPOINT, which gets
-// the signal path for http/protobuf (OpenTelemetry specification v1.62.0, protocol/exporter.md).
+// the signal path for http/protobuf.
 func (o otlpEnv) endpoint(protocol string) (string, error) {
 	if v, ok := o.get(o.prefix + "ENDPOINT"); ok {
 		if err := settings.CheckEndpoint(v.value); err != nil {

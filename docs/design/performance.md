@@ -21,7 +21,7 @@ The plugin container requests 10m CPU and 64Mi memory and is limited to 128Mi me
 
 ## Bounded by design
 
-- connections, by the global cap `maxConnections` ([engine.md](engine.md#execution));
+- connections, by the global cap `maxConnections` ([engine.md](engine.md#planning-scheduling-and-execution));
 - series, by the per-query cap;
 - snapshot size, by `maxSeriesTotal`;
 - export size, by the maximum batch size;

@@ -6,7 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/gabrosys/plugin-telemetry/internal/safe"
+	"github.com/gabrosys/pgotlp/safe"
 )
 
 func TestCLI(t *testing.T) {

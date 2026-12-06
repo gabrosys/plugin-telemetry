@@ -7,15 +7,15 @@ Files:
 - [README.md](README.md): what the project is, targets, goals, non-goals, anti-goals, the constraints that shape the design, and the names.
 - [architecture.md](architecture.md): components, how a Cluster opts in, the CNPG-I surface, the sidecar's access to PostgreSQL and Kubernetes, the sidecar container.
 - [configuration.md](configuration.md): query sources, the `OTEL_*` keys, validation, hot reload and the inspection commands.
-- [events.md](events.md): event queries: the time window, duplicates, bounds, the record and its export.
-- [engine.md](engine.md): the metrics engine: field semantics, planning, scheduling, execution, snapshot, export, the built-in `cnpg_collector_*` metrics and the self-metrics.
+- [events.md](events.md): event queries: the `EventQuerySet` format, bounds and configuration.
+- [engine.md](engine.md): what the sidecar sets around pgotlp's engine: departures from CNPG, connections in a Cluster, the resource, the built-in `cnpg_collector_*` metrics and the self-metrics. The engine itself is specified in [pgotlp's design](https://github.com/gabrosys/pgotlp/blob/main/docs/design/README.md).
 - [plugin.md](plugin.md): the plugin Deployment: gRPC and mTLS, hooks, cache, identity writes, upgrades, RBAC and availability.
 - [security.md](security.md): what each asset is protected by, the admission policies and the residual risks.
 - [performance.md](performance.md): resource targets, measurements and default resources.
 - [testing.md](testing.md): unit, integration and e2e tests, CI and releases.
 - [future.md](future.md): what is not built: constraints for logs and what is known about traces.
 
-File references such as `internal/pg/pool.go:31-33` point into this repository. References into CloudNativePG (CNPG), Kubernetes or a library name the version or commit they were read at; CNPG `main` means commit `bc0889a` unless stated otherwise.
+File references such as `internal/builtin/extra.go:24-69` point into this repository; references marked pgotlp point into [pgotlp](https://github.com/gabrosys/pgotlp). References into CloudNativePG (CNPG), Kubernetes or a library name the version or commit they were read at; CNPG `main` means commit `bc0889a` unless stated otherwise.
 
 ## What the project is
 
@@ -84,7 +84,7 @@ Each was checked in CNPG source at the lines cited.
 | The instance manager's OS user can log in as superuser over the socket (CNPG v1.30.2 `pkg/postgres/configuration.go:103,139`) | The sidecar never uses that identity. It logs in either as a separate OS user mapped only to the monitoring role, or with a password to a dedicated monitoring role ([architecture.md](architecture.md#sidecar-access)) |
 | The Pod's ServiceAccount can read the superuser, application, replication and TLS Secrets and backup credentials (CNPG v1.30.2 `pkg/specs/roles.go:324-347`) | The sidecar gets its own, narrower token instead |
 | Container resources count toward Pod QoS | Sidecar requests equal its limits, so a Guaranteed Pod stays Guaranteed |
-| A native sidecar stops only after the `postgres` container, and PostgreSQL's smart shutdown waits for every open session. CNPG v1.30.2 asks for a smart shutdown first, with a default timeout of 180 s, and then for a fast one (CNPG v1.30.2 `api/v1/cluster_funcs.go:747-753`, `pkg/management/postgres/instance.go:641-692`) | The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends, so a smart shutdown waits only for the work in flight ([engine.md](engine.md#execution)) |
+| A native sidecar stops only after the `postgres` container, and PostgreSQL's smart shutdown waits for every open session. CNPG v1.30.2 asks for a smart shutdown first, with a default timeout of 180 s, and then for a fast one (CNPG v1.30.2 `api/v1/cluster_funcs.go:747-753`, `pkg/management/postgres/instance.go:641-692`) | The sidecar holds no session between runs. Each query run and each facts round opens its own connection and closes it when it ends, so a smart shutdown waits only for the work in flight ([engine.md](engine.md#planning-scheduling-and-execution)) |
 | v1.30.2 mounts the Pod token into every container; `main` mounts it only into `postgres` and into the `bootstrap-instance` init container, which copies the `postgres` mounts (CNPG `main` `pkg/specs/pods.go:211,231,612-672`) | The sidecar never copies the `kube-api-access` mount, and masks the default token path on every version |
 | CNPG builds each instance Pod with EVALUATE and stores the result in the `cnpg.io/podSpec` annotation. When the instance still needs a bootstrap, it appends the `bootstrap-instance` init container after the plugin sidecars, then calls CREATE on that Pod (CNPG `main` `pkg/specs/pods.go:493-535,612-672`, `internal/controller/cluster_create.go:1478-1482`, `internal/cnpi/plugin/operatorclient/client.go:71-82`) | The patch upserts by name, so CREATE changes nothing |
 
@@ -93,6 +93,7 @@ Each was checked in CNPG source at the lines cited.
 | Name | Value |
 |---|---|
 | Go module path | `github.com/gabrosys/plugin-telemetry` |
+| Metrics engine | `github.com/gabrosys/pgotlp` |
 | Image repository | `ghcr.io/gabrosys/plugin-telemetry` |
 | CNPG-I plugin name | `telemetry.gabrosys.github.io` |
 | API group of the CRDs | `telemetry.gabrosys.github.io` |

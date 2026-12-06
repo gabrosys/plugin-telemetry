@@ -1,4 +1,7 @@
-cluster: demo
+metricPrefix: cnpg_
+postgres:
+  host: /controller/run
+  user: cnpg_metrics_exporter
 sources:
   - queries-disabled.yaml
 exporter:

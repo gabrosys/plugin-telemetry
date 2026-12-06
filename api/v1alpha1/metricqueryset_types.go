@@ -134,8 +134,8 @@ type ColumnSpec struct {
 	// +optional
 	MetricMapping map[string]float64 `json:"metric_mapping,omitempty"`
 
-	// MetricsMapping is the spelling CloudNativePG's documentation uses. It is ignored, because
-	// CloudNativePG's code reads only metric_mapping.
+	// MetricsMapping, a spelling found in CloudNativePG's documentation, is accepted and ignored: only
+	// metric_mapping maps values.
 	//
 	// +kubebuilder:validation:MaxProperties=256
 	// +optional
@@ -147,8 +147,7 @@ type ColumnSpec struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// PgVersion is parsed and ignored, as in CloudNativePG, whose collector never uses it. A range that
-	// does not parse gets a load warning.
+	// PgVersion is parsed and ignored. A range that does not parse gets a load warning.
 	//
 	// +optional
 	PgVersion string `json:"pg_version,omitempty"`

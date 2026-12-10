@@ -404,7 +404,7 @@ var _ = Describe("Run", func() {
 		It("rejects TLS 1.2", func() {
 			cfg := goodTLS()
 			cfg.MinVersion = tls.VersionTLS12
-			cfg.MaxVersion = tls.VersionTLS12
+			cfg.MaxVersion = tls.VersionTLS12 //nolint:gosec // a TLS 1.2 client, which the server must refuse
 			Expect(handshake(cfg)).To(MatchError(ContainSubstring("tls: protocol version not supported")))
 		})
 	})

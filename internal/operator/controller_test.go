@@ -68,17 +68,17 @@ var _ = Describe("IdentityController", func() {
 		ctrl = &operator.IdentityController{Client: c, Identity: &identity.Ensurer{Reader: c, Writer: c}}
 	}
 
-	reconcileOnce := func(ctx context.Context, namespace, name string) {
+	reconcileOnce := func(ctx context.Context, name string) {
 		GinkgoHelper()
 
-		res, err := ctrl.Reconcile(ctx, requestFor(namespace, name))
+		res, err := ctrl.Reconcile(ctx, requestFor("ns", name))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(Equal(reconcile.Result{}))
 	}
 
 	It("ensures the identity after a Cluster spec change and ignores status-only updates", func(ctx context.Context) {
 		build(newCluster("ns", "pg", ours(nil)))
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 		Expect(identityExists(ctx, c, "pg")).To(Equal(allFour))
 
 		var cluster apiv1.Cluster
@@ -89,7 +89,7 @@ var _ = Describe("IdentityController", func() {
 			}},
 		}
 		Expect(c.Update(ctx, &cluster)).To(Succeed())
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		var role rbacv1.Role
 		Expect(c.Get(ctx, client.ObjectKey{Namespace: "ns", Name: "pg.telemetry"}, &role)).To(Succeed())
@@ -150,14 +150,14 @@ var _ = Describe("IdentityController", func() {
 			"removed":  func(cl *apiv1.Cluster) { cl.Spec.Plugins = nil },
 		} {
 			build(newCluster("ns", "pg", ours(nil)))
-			reconcileOnce(ctx, "ns", "pg")
+			reconcileOnce(ctx, "pg")
 			Expect(identityExists(ctx, c, "pg")).To(Equal(allFour), name)
 
 			var cluster apiv1.Cluster
 			Expect(c.Get(ctx, client.ObjectKey{Namespace: "ns", Name: "pg"}, &cluster)).To(Succeed())
 			edit(&cluster)
 			Expect(c.Update(ctx, &cluster)).To(Succeed())
-			reconcileOnce(ctx, "ns", "pg")
+			reconcileOnce(ctx, "pg")
 
 			Expect(identityExists(ctx, c, "pg")).To(Equal([4]bool{}), name)
 		}
@@ -166,28 +166,28 @@ var _ = Describe("IdentityController", func() {
 	It("makes no delete call for a Cluster that never had an identity", func(ctx context.Context) {
 		build(newCluster("ns", "pg"), newCluster("ns", "off", disabled(nil)))
 
-		reconcileOnce(ctx, "ns", "pg")
-		reconcileOnce(ctx, "ns", "off")
+		reconcileOnce(ctx, "pg")
+		reconcileOnce(ctx, "off")
 
 		Expect(deletes.Load()).To(BeZero())
 	})
 
 	It("removes the identity when the Cluster has invalid auth", func(ctx context.Context) {
 		build(newCluster("ns", "pg", ours(nil)))
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		var cluster apiv1.Cluster
 		Expect(c.Get(ctx, client.ObjectKey{Namespace: "ns", Name: "pg"}, &cluster)).To(Succeed())
 		cluster.Spec.Plugins = []apiv1.PluginConfiguration{ours(map[string]string{"auth": "kerberos"})}
 		Expect(c.Update(ctx, &cluster)).To(Succeed())
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		Expect(identityExists(ctx, c, "pg")).To(Equal([4]bool{}))
 	})
 
 	It("restores an owned object that was deleted or edited", func(ctx context.Context) {
 		build(newCluster("ns", "pg", ours(nil)))
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		Expect(c.Delete(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pg.telemetry"}})).To(Succeed())
 		var role rbacv1.Role
@@ -195,7 +195,7 @@ var _ = Describe("IdentityController", func() {
 		role.Rules = nil
 		Expect(c.Update(ctx, &role)).To(Succeed())
 
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		Expect(identityExists(ctx, c, "pg")).To(Equal(allFour))
 		Expect(c.Get(ctx, client.ObjectKey{Namespace: "ns", Name: "pg.telemetry"}, &role)).To(Succeed())
@@ -209,8 +209,8 @@ var _ = Describe("IdentityController", func() {
 		dying.Finalizers = []string{"test/hold"}
 		build(dying)
 
-		reconcileOnce(ctx, "ns", "dying")
-		reconcileOnce(ctx, "ns", "gone")
+		reconcileOnce(ctx, "dying")
+		reconcileOnce(ctx, "gone")
 
 		Expect(identityExists(ctx, c, "dying")).To(Equal([4]bool{}))
 		Expect(deletes.Load()).To(BeZero())
@@ -218,7 +218,7 @@ var _ = Describe("IdentityController", func() {
 
 	It("ensures the identity whatever other Clusters the namespace holds", func(ctx context.Context) {
 		build(newCluster("ns", "pg", ours(nil)), newCluster("ns", "pg-telemetry"))
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		Expect(identityExists(ctx, c, "pg")).To(Equal(allFour))
 	})
@@ -271,8 +271,8 @@ var _ = Describe("IdentityController", func() {
 
 		Expect(c.Delete(ctx, blocker)).To(Succeed())
 		ctrl.Identity = &identity.Ensurer{Reader: c, Writer: c}
-		reconcileOnce(ctx, "ns", "pg")
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
+		reconcileOnce(ctx, "pg")
 		Expect(count("in the way cleared")).To(Equal(1))
 	})
 
@@ -334,7 +334,7 @@ var _ = Describe("IdentityController", func() {
 		ctx = logr.NewContext(ctx, sink.WithValues("namespace", "ns", "name", "pg"))
 		build(newCluster("ns", "pg", ours(map[string]string{"auth": "ldap"})))
 
-		reconcileOnce(ctx, "ns", "pg")
+		reconcileOnce(ctx, "pg")
 
 		Expect(lines).To(ContainElement(ContainSubstring("invalid plugin parameters")))
 		for _, line := range lines {

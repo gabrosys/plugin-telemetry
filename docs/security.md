@@ -39,7 +39,7 @@ Other facts:
 
 ## The plugin's rights
 
-The plugin runs as ServiceAccount `plugin-telemetry` in `cnpg-system`, the CloudNativePG operator's namespace. CloudNativePG finds plugins only in its own namespace (CloudNativePG v1.30.2 `internal/controller/plugin_predicates.go` `isPluginService`). It is bound to one ClusterRole (`config/rbac.yaml`):
+The plugin runs as ServiceAccount `plugin-telemetry` in `cnpg-system`, the CloudNativePG operator's namespace. CloudNativePG finds plugins only in its own namespace (CloudNativePG v1.30.3 `internal/controller/plugin_predicates.go` `isPluginService`). It is bound to one ClusterRole (`config/rbac.yaml`):
 
 | API group | Resources | Verbs |
 |---|---|---|
@@ -86,7 +86,7 @@ Two of them match a request only when the user is a ServiceAccount whose name is
 
 `plugin-telemetry-reserved-names` matches every user, and only the CREATE of a Pooler. It denies a name that ends in `.telemetry`, so a Pooler cannot be created with an identity name. Message: `Pooler names ending in .telemetry are reserved for the telemetry plugin's identity objects`.
 
-A Cluster name is a DNS-1035 label (CloudNativePG v1.30.2 `internal/webhook/v1/cluster_webhook.go` `validateName`) and `spec.serviceAccountName` matches `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` (v1.30.2 `api/v1/cluster_types.go`, `ClusterSpec.ServiceAccountName`). Neither can hold a dot, so a Cluster cannot be named, or run as an account named, like an identity object.
+A Cluster name is a DNS-1035 label (CloudNativePG v1.30.3 `internal/webhook/v1/cluster_webhook.go` `validateName`) and `spec.serviceAccountName` matches `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` (v1.30.3 `api/v1/cluster_types.go`, `ClusterSpec.ServiceAccountName`). Neither can hold a dot, so a Cluster cannot be named, or run as an account named, like an identity object.
 
 ## The plugin's certificates
 

@@ -41,8 +41,8 @@ CMCTL := $(BIN)/cmctl-$(CMCTL_VERSION)
 
 KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
 # renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg
-CNPG_VERSION ?= v1.30.2
-# PostgreSQL major of the operand image: 18 or 19. CNPG 1.30 supports 15 to 18, so 19 needs CNPG_VERSION=main.
+CNPG_VERSION ?= v1.30.3
+# PostgreSQL major of the operand image: 18 or 19.
 PG_MAJOR ?= 18
 POSTGRES18_IMAGE := ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
 POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
@@ -78,7 +78,7 @@ BUILDX_BUILDER ?=
 help: ## Show the available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_%-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '  %-16s %s\n' 'e2e-<suite>' 'Run an e2e suite on the kind environment ($(KIND_E2E_SUITES)); E2E_FOCUS=<regex> runs matching specs only'
-	@printf '  %-16s %s\n' 'PG_MAJOR=18|19' 'PostgreSQL image of test-integration, e2e-engine and the kind targets; with 19 the kind targets need CNPG_VERSION=main'
+	@printf '  %-16s %s\n' 'PG_MAJOR=18|19' 'PostgreSQL image of test-integration, e2e-engine and the kind targets'
 
 .PHONY: build
 build: ## Build bin/plugin-telemetry and compile every package
@@ -112,7 +112,7 @@ image-multiarch: ## Build all platforms with an SBOM into bin/image-oci
 		--output type=oci,dest=$(BIN)/image-oci,tar=false,rewrite-timestamp=true .
 
 .PHONY: dev-up
-dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.2|main)
+dev-up: $(KIND) $(KUBECTL) $(CMCTL) ## Create the kind environment (CNPG_VERSION=v1.30.3|main)
 	$(DEV_ENV) hack/dev-env.sh up
 
 .PHONY: dev-down
@@ -156,7 +156,7 @@ e2e-engine: build ## Run the engine e2e suite with Docker, without kind (E2E_FOC
 	ENGINE_BIN=$(BIN)/plugin-telemetry POSTGRES_IMAGE=$(POSTGRES_IMAGE) COLLECTOR_IMAGE=$(COLLECTOR_IMAGE) \
 		$(call ginkgo-run,engine,test/e2e/engine)
 
-E2E_MATRIX_CNPG ?= v1.30.2 main
+E2E_MATRIX_CNPG ?= v1.30.3 main
 E2E_MATRIX_SUITES ?= $(KIND_E2E_SUITES)
 
 # One lane: the suites in order on one kind cluster.

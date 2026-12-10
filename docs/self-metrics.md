@@ -25,8 +25,15 @@ Not produced: CNPG's `cnpg_last_error`, `cnpg_errors_total`, `cnpg_last_update_t
 | `pgotlp_event_records_dropped_total` | counter | `{record}` | `query`, `database`, `reason` | Event rows and records dropped, by reason (outside_window, conversion, duplicate, too_large, queue_full, export). |
 | `pgotlp_event_queue_bytes` | gauge | `By` |  | Event records waiting for export, as the sum of their sizes (each body's JSON length plus the memory the record holds beyond it) and of the queue's unused slots. |
 | `pgotlp_event_overlap_unkept_total` | counter | `{row}` | `query`, `database` | Overlap rows of an event query whose hashes were not kept because the overlap sets were full. |
-| `otel.sdk.exporter.log.exported` | counter | `{log_record}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Event records an export request sent; rejected records count as failed with error.type=rejected. error.type is set only on failure. |
+| `otel.sdk.exporter.log.exported` | counter | `{log_record}` | `error.type`, `otel.component.type`, `otel.component.name`, `server.address`, `server.port` | Event and server log records an export request sent; rejected records count as failed with error.type=rejected. error.type is set only on failure. otel.component.name ends in /0 for the events exporter and /1 for the logs exporter. |
 | `pgotlp_last_event_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last events export request with at least one record the backend accepted. |
+| `pgotlp_log_lines_total` | counter | `{line}` | `outcome` | Server log lines read, by outcome (queued, filtered, invalid, too_large). |
+| `pgotlp_log_records_dropped_total` | counter | `{record}` | `reason` | Server log records dropped, by reason (export). |
+| `pgotlp_log_queue_bytes` | gauge | `By` |  | Server log records waiting for export, counted as pgotlp_event_queue_bytes counts event records. |
+| `pgotlp_log_files` | gauge | `{file}` |  | Server log files tracked. |
+| `pgotlp_log_lag_bytes` | gauge | `By` |  | Bytes of the tracked server log files not yet read, at the end of the last poll. |
+| `pgotlp_log_read_errors_total` | counter | `{error}` |  | Failed server log directory listings and file reads. |
+| `pgotlp_last_log_export_success_timestamp_seconds` | gauge | `s` |  | Unix time of the last logs export request with at least one record the backend accepted. |
 | `cnpg_collector_collections_total` | counter |  |  | Total number of times PostgreSQL was accessed for metrics. |
 | `cnpg_collector_collection_errors_total` | counter |  | `collector` | Total errors occurred accessing PostgreSQL for metrics. |
 | `cnpg_collector_last_collection_error` | gauge |  |  | 1 if the last collection ended with error, 0 otherwise. |

@@ -1,5 +1,5 @@
 # The OpenTelemetry Collector the e2e suites export to. hack/deploy.sh replaces the two image placeholders.
-# file exporter keys: open-telemetry/opentelemetry-collector-contrib v0.165.0 exporter/fileexporter/README.md.
+# file exporter keys: open-telemetry/opentelemetry-collector-contrib v0.166.0 exporter/fileexporter/README.md.
 apiVersion: v1
 kind: Namespace
 metadata:

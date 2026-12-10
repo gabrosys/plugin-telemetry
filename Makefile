@@ -50,7 +50,7 @@ POSTGRES_IMAGE ?= $(POSTGRES$(PG_MAJOR)_IMAGE)
 ifeq ($(POSTGRES_IMAGE),)
 $(error PG_MAJOR must be 18 or 19, not "$(PG_MAJOR)")
 endif
-COLLECTOR_IMAGE ?= otel/opentelemetry-collector:0.165.0@sha256:34b24b740c3c88d3467740e8642a397c13898ef76d7295c5425164c482ed1b73
+COLLECTOR_IMAGE ?= otel/opentelemetry-collector:0.166.0@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334
 E2E_SUITES := admission engine plugin collector-metrics resilience
 KIND_E2E_SUITES := $(filter-out engine,$(E2E_SUITES))
 E2E_TARGETS := $(addprefix e2e-,$(KIND_E2E_SUITES))

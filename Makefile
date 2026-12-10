@@ -15,7 +15,7 @@ GOARCH := $(shell $(GO) env GOARCH)
 # renovate: datasource=github-releases depName=golangci/golangci-lint
 GOLANGCI_LINT_VERSION := v2.15.0
 # renovate: datasource=go depName=golang.org/x/vuln
-GOVULNCHECK_VERSION := v1.10.0
+GOVULNCHECK_VERSION := v1.11.0
 # renovate: datasource=go depName=sigs.k8s.io/controller-tools
 CONTROLLER_GEN_VERSION := v0.23.0
 # renovate: datasource=go depName=github.com/elastic/crd-ref-docs

@@ -26,7 +26,7 @@ ACTIONLINT_VERSION := v1.7.12
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION := v0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-KUBECTL_VERSION := v1.37.3
+KUBECTL_VERSION := v1.37.4
 # renovate: datasource=github-releases depName=cert-manager/cert-manager
 CERT_MANAGER_VERSION := v1.21.3
 # renovate: datasource=github-releases depName=cert-manager/cmctl

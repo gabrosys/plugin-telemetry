@@ -45,7 +45,7 @@ CNPG_VERSION ?= v1.30.2
 # PostgreSQL major of the operand image: 18 or 19. CNPG 1.30 supports 15 to 18, so 19 needs CNPG_VERSION=main.
 PG_MAJOR ?= 18
 POSTGRES18_IMAGE := ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
-POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:1af62b4632729943943c9cbb1735ad9616b590c34e31c7cbf40a93078f2c2abd
+POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
 POSTGRES_IMAGE ?= $(POSTGRES$(PG_MAJOR)_IMAGE)
 ifeq ($(POSTGRES_IMAGE),)
 $(error PG_MAJOR must be 18 or 19, not "$(PG_MAJOR)")

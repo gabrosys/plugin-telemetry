@@ -166,7 +166,7 @@ _Appears in:_
 | `maxLabelValueLength` _integer_ | MaxLabelValueLength is the longest label value, in bytes. A row with a longer value is dropped.<br />The default is 1024. | Minimum: 1 <br />Optional: \{\} <br /> |
 | `maxLabelsPerSeries` _integer_ | MaxLabelsPerSeries is the most label columns a query may have. A query with more is disabled.<br />The default is 32. | Minimum: 1 <br />Optional: \{\} <br /> |
 | `queryTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | QueryTimeout is the time one query may run, set as statement_timeout. It must be at least 100ms and<br />at most 1073741823ms, so that twice it fits PostgreSQL's idle_in_transaction_session_timeout. The<br />default is 10s. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
-| `lockTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | LockTimeout is the time a query waits for a lock, set as lock_timeout. It must be more than zero and<br />at most 2147483647ms (PostgreSQL's lock_timeout maximum). The default is 1s. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
+| `lockTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | LockTimeout is the time a query waits for a lock, set as lock_timeout. It must be at least 1ms, since<br />PostgreSQL reads 0 as no timeout, and at most 2147483647ms (PostgreSQL's lock_timeout maximum). The default is 1s. | MaxLength: 32 <br />Type: string <br />Optional: \{\} <br /> |
 
 #### LocalObjectReference
 

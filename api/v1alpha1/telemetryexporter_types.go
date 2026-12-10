@@ -393,13 +393,13 @@ type Limits struct {
 	// +optional
 	QueryTimeout *metav1.Duration `json:"queryTimeout,omitempty"`
 
-	// LockTimeout is the time a query waits for a lock, set as lock_timeout. It must be more than zero and
-	// at most 2147483647ms (PostgreSQL's lock_timeout maximum). The default is 1s.
+	// LockTimeout is the time a query waits for a lock, set as lock_timeout. It must be at least 1ms, since
+	// PostgreSQL reads 0 as no timeout, and at most 2147483647ms (PostgreSQL's lock_timeout maximum). The default is 1s.
 	//
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$')",message="lockTimeout must be a Go duration, such as 1s, 1m30s or 500ms"
-	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) > duration('0s')",message="lockTimeout must be more than 0s"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) >= duration('1ms')",message="lockTimeout must be at least 1ms"
 	// +kubebuilder:validation:XValidation:rule="!self.matches('^[-+]?(0|(([0-9]+([.][0-9]*)?|[.][0-9]+)([nuµμm]?s|m|h))+)$') || duration(self) <= duration('2147483647ms')",message="lockTimeout must be at most 2147483647ms"
 	// +optional
 	LockTimeout *metav1.Duration `json:"lockTimeout,omitempty"`

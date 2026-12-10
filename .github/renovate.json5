@@ -49,13 +49,8 @@
       matchPackageNames: ['kubernetes/kubernetes', 'kindest/node', 'kubernetes-sigs/kind'],
     },
     {
-      // Newer versions need the k8s.io modules at v0.38.
-      matchPackageNames: [
-        'k8s.io/kube-openapi',
-        'k8s.io/utils',
-        'github.com/cloudnative-pg/barman-cloud',
-        'github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring',
-      ],
+      // Newer versions need sigs.k8s.io/structured-merge-diff/v7, which the k8s.io modules use from v0.38.
+      matchPackageNames: ['k8s.io/kube-openapi'],
       enabled: false,
     },
     {

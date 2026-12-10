@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.2](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.1...v0.8.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update go to v1.27.5 ([#44](https://github.com/gabrosys/plugin-telemetry/issues/44)) ([6ddae28](https://github.com/gabrosys/plugin-telemetry/commit/6ddae28a6cfd29fe6aefb21073bbf3b22e8a2732))
+* **deps:** update kubernetes to v0.37.4 ([#47](https://github.com/gabrosys/plugin-telemetry/issues/47)) ([e7f8ffa](https://github.com/gabrosys/plugin-telemetry/commit/e7f8ffa4cd032128393ae812739284c875497cbc))
+* **deps:** update module github.com/cloudnative-pg/machinery to v0.7.1 ([#31](https://github.com/gabrosys/plugin-telemetry/issues/31)) ([014c19e](https://github.com/gabrosys/plugin-telemetry/commit/014c19e1cbaa7f6a9ddf0cf43c0148bf1d7234c8))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.35.0 ([#32](https://github.com/gabrosys/plugin-telemetry/issues/32)) ([7e21316](https://github.com/gabrosys/plugin-telemetry/commit/7e21316301648ff715ec5ef318c19be16bbf455f))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.36.0 ([#46](https://github.com/gabrosys/plugin-telemetry/issues/46)) ([ed7d2a4](https://github.com/gabrosys/plugin-telemetry/commit/ed7d2a4944bbf00a736154ab09d448e0a7c6249f))
+* **deps:** update module github.com/onsi/gomega to v1.45.0 ([#48](https://github.com/gabrosys/plugin-telemetry/issues/48)) ([90850e9](https://github.com/gabrosys/plugin-telemetry/commit/90850e911d8b3802e1a25ebbf41f86c6a95a8d14))
+* **deps:** update module google.golang.org/grpc to v1.85.1 ([#49](https://github.com/gabrosys/plugin-telemetry/issues/49)) ([7f719c7](https://github.com/gabrosys/plugin-telemetry/commit/7f719c7d7857a468e31388891b4d865fca61b0e1))
+
 ## [0.8.1](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.0...v0.8.1) (2026-12-06)
 
 

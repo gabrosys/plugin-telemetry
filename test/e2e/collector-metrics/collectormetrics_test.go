@@ -388,7 +388,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 		}}
 		replica.Spec.Monitoring = monitoring()
 		create(replica)
-	}, NodeTimeout(clusterTimeout+3*time.Minute))
+		// The replica's pg_basebackup streams from the primary, so it ends before any spec compares values.
+		clusterReady(ctx, replicaName, clusterTimeout)
+	}, NodeTimeout(2*clusterTimeout+3*time.Minute))
 
 	// A failed spec reports what the sidecars logged.
 	JustAfterEach(func(ctx SpecContext) {
@@ -420,7 +422,6 @@ var _ = Describe("collector-metrics", Ordered, func() {
 	}, SpecTimeout(3*time.Minute))
 
 	It("replica cluster: replica_mode is 1 and every built-in of the designated primary matches CNPG", func(ctx SpecContext) {
-		clusterReady(ctx, replicaName, 2*time.Minute)
 		ours := judge(ctx, "replica-cluster", replicaName, replicaPod, false)
 		Expect(valueOf(Default, ours, builtinPrefix+"replica_mode")).To(Equal(1.0))
 	}, SpecTimeout(3*time.Minute))
@@ -502,8 +503,9 @@ var _ = Describe("collector-metrics", Ordered, func() {
 				"s3Credentials":   map[string]any{"inheritFromIAMRole": true},
 			},
 		}}})
-		psql(ctx, secondPod, "INSERT INTO cm VALUES (0)", "SELECT pg_switch_wal()")
 		Eventually(func(g Gomega, ctx SpecContext) {
+			// A segment switched before the instance applies the failing archive config is archived.
+			psql(ctx, secondPod, "INSERT INTO cm VALUES (0)", "SELECT pg_switch_wal()")
 			text, at, err := framework.ScrapeCNPG(ctx, cfg, podKey(secondPod))
 			g.Expect(err).NotTo(HaveOccurred())
 			series, err := parity.ParseCNPG(text, at)

@@ -22,7 +22,6 @@ import (
 
 const (
 	pgbenchSeconds = 90
-	pgbenchWarmup  = 15 * time.Second
 	maxOutage      = 5 * time.Second
 )
 
@@ -85,15 +84,18 @@ func sidecarSpecs(s *suite) {
 			logs string
 			err  error
 		}
+		pod := framework.PgbenchPod(s.ns, "pgbench", clusterName, s.env.PostgresImage, pgbenchSeconds)
 		done := make(chan result, 1)
 		go func() {
 			defer GinkgoRecover()
-			pod := framework.PgbenchPod(s.ns, "pgbench", clusterName, s.env.PostgresImage, pgbenchSeconds)
 			logs, err := framework.RunPod(ctx, s.c, s.cfg, pod)
 			done <- result{logs, err}
 		}()
 
-		time.Sleep(pgbenchWarmup)
+		// pgbench -P prints its first progress line once the load runs.
+		Eventually(func(ctx context.Context) (string, error) {
+			return framework.ContainerLogs(ctx, s.cfg, client.ObjectKeyFromObject(pod), "", &corev1.PodLogOptions{})
+		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(ContainSubstring("progress:"))
 		outage := s.killSidecar(ctx, primary)
 		AddReportEntry("sidecar outage", outage.String())
 

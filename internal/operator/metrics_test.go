@@ -229,26 +229,35 @@ var _ = Describe("PluginMetrics", func() {
 			Eventually(done).Should(Receive(Succeed()))
 		})
 
-		// The first export's outcome shows in the second.
-		Eventually(func() int { return len(srv.Requests()) }).WithTimeout(10 * time.Second).Should(BeNumerically(">=", 2))
+		// A later request reports the first successful export; an earlier attempt can time out.
 		okExports := -1.0
 		var names []string
-		for _, rm := range srv.Requests()[1].Metrics.GetResourceMetrics() {
-			for _, sm := range rm.GetScopeMetrics() {
-				for _, met := range sm.GetMetrics() {
-					names = append(names, met.GetName())
-					if met.GetName() != "pgotlp_exports_total" {
-						continue
-					}
-					for _, dp := range met.GetSum().GetDataPoints() {
-						attrs := dp.GetAttributes()
-						if len(attrs) == 1 && attrs[0].GetKey() == "outcome" && attrs[0].GetValue().GetStringValue() == "ok" {
-							okExports = float64(dp.GetAsInt())
+		Eventually(func() float64 {
+			for _, req := range srv.Requests() {
+				okExports, names = -1, nil
+				for _, rm := range req.Metrics.GetResourceMetrics() {
+					for _, sm := range rm.GetScopeMetrics() {
+						for _, met := range sm.GetMetrics() {
+							names = append(names, met.GetName())
+							if met.GetName() != "pgotlp_exports_total" {
+								continue
+							}
+							for _, dp := range met.GetSum().GetDataPoints() {
+								attrs := dp.GetAttributes()
+								if len(attrs) == 1 && attrs[0].GetKey() == "outcome" && attrs[0].GetValue().GetStringValue() == "ok" {
+									okExports = float64(dp.GetAsInt())
+								}
+							}
 						}
 					}
 				}
+				if okExports >= 0 {
+					break
+				}
 			}
-		}
+
+			return okExports
+		}).WithTimeout(10 * time.Second).Should(BeNumerically(">=", 0))
 		Expect(names).To(ContainElements(
 			"pgotlp_exports_total",
 			"pgotlp_last_export_success_timestamp_seconds",

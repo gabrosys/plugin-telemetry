@@ -19,9 +19,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/gabrosys/plugin-telemetry/api/v1alpha1"
@@ -277,7 +279,12 @@ var _ = Describe("IdentityController", func() {
 	})
 
 	It("registers with a manager", func() {
-		mgr, err := operator.NewManager(&rest.Config{Host: discoveryServer().URL}, "cnpg-system", "telemetry-sidecar-image")
+		scheme, err := operator.NewScheme()
+		Expect(err).NotTo(HaveOccurred())
+		opts := operator.ManagerOptions(scheme, "cnpg-system", "telemetry-sidecar-image")
+		// controller-runtime rejects a controller name already registered in the process, as on a repeated run.
+		opts.Controller.SkipNameValidation = ptr.To(true)
+		mgr, err := manager.New(&rest.Config{Host: discoveryServer().URL}, opts)
 		Expect(err).NotTo(HaveOccurred())
 		build()
 

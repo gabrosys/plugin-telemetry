@@ -120,6 +120,7 @@ func failoverSpecs(s *suite) {
 
 	check := func(apply fault) func(ctx SpecContext) {
 		return func(ctx SpecContext) {
+			Expect(baseline).NotTo(BeZero(), "the baseline failover did not run")
 			old, newer, took := s.failover(ctx, apply)
 			Expect(newer).NotTo(Equal(old))
 			Expect(took).To(BeNumerically("<=", baseline+failoverSlack))

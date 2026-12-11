@@ -66,6 +66,8 @@ const (
 	clusterTimeout = 10 * time.Minute
 	badGlob        = "pg_stat_["
 	specPoll       = 3 * time.Second
+	// annotationEditsRun bounds the annotation-edits spec, its wait for UTC midnight aside.
+	annotationEditsRun = 6 * time.Minute
 
 	// invalid_authorization_specification, sent for peer and pg_hba rejections.
 	sqlStateAuthClass = "28"
@@ -957,8 +959,11 @@ func describeMode(m mode) {
 				g.Expect(names).To(ContainElements(addedQueries, baseQueries))
 				g.Expect(role(g, ctx)).To(ContainElement(readRule("", "configmaps", names...)))
 			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+			// The authorizer's cache can lag the Role just read.
 			for _, verb := range []string{"get", "list", "watch"} {
-				Expect(allowed(Default, ctx, verb, "", "configmaps", addedQueries)).To(BeTrue(), verb)
+				Eventually(func(g Gomega, ctx SpecContext) bool {
+					return allowed(g, ctx, verb, "", "configmaps", addedQueries)
+				}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(BeTrue(), verb)
 			}
 
 			// The ConfigMap is granted before it exists; creating it later is picked up.
@@ -1082,6 +1087,12 @@ func describeMode(m mode) {
 					AddReportEntry("Clusters at the end", clustersAfter)
 				}()
 
+				// kube-apiserver labels a legacy token Secret on its first use each UTC day, which reconciles the identity.
+				midnight := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+				if time.Until(midnight) < annotationEditsRun {
+					Expect(framework.WaitUntil(ctx, midnight.Add(time.Minute))).To(Succeed())
+				}
+
 				var before map[string]otlp.Export
 				Eventually(func(g Gomega, ctx SpecContext) {
 					before = latest(g, ctx, time.Now().Add(-2*exportInterval))
@@ -1139,7 +1150,11 @@ func describeMode(m mode) {
 
 				for pod, e := range before {
 					Expect(info(after[pod])).To(Equal(info(e)), "the configuration generation of %s changed", pod)
-					Expect(after[pod].Series).To(ContainElements(e.Series), "series of %s disappeared", pod)
+					// cnpg_backends_* follow the sessions pg_stat_activity shows at each run.
+					kept := slices.DeleteFunc(slices.Clone(e.Series), func(s string) bool {
+						return strings.HasPrefix(s, "cnpg_backends_")
+					})
+					Expect(after[pod].Series).To(ContainElements(kept), "series of %s disappeared", pod)
 				}
 
 				// Annotation edits don't change the generation, so the identity controller has nothing to reconcile.
@@ -1149,7 +1164,7 @@ func describeMode(m mode) {
 				}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(specPoll).Should(Succeed())
 
 				noRollout(ctx)
-			}, SpecTimeout(6*time.Minute))
+			}, SpecTimeout(2*annotationEditsRun+time.Minute))
 
 		It("identity controller: a deleted RoleBinding comes back with the same Cluster generation and no rollout",
 			func(ctx SpecContext) {
@@ -1190,8 +1205,13 @@ func describeMode(m mode) {
 				g.Expect(rules).To(ContainElement(readRule("", "configmaps", names...)))
 				g.Expect(rules).NotTo(ContainElement(HaveField("Resources", ContainElement("metricquerysets"))))
 			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
-			Expect(allowed(Default, ctx, "get", "", "configmaps", addedQueries)).To(BeFalse())
-			Expect(allowed(Default, ctx, "watch", metadata.PluginName, "metricquerysets", querySetName)).To(BeFalse())
+			// The authorizer's cache can lag the Role just read.
+			Eventually(func(g Gomega, ctx SpecContext) bool {
+				return allowed(g, ctx, "get", "", "configmaps", addedQueries)
+			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(BeFalse())
+			Eventually(func(g Gomega, ctx SpecContext) bool {
+				return allowed(g, ctx, "watch", metadata.PluginName, "metricquerysets", querySetName)
+			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(BeFalse())
 
 			removed := []string{"cnpg_e2e_added_three", "cnpg_e2e_set_five"}
 			Eventually(func(g Gomega, ctx SpecContext) {
@@ -1350,8 +1370,10 @@ func describeMode(m mode) {
 			invalidAt := time.Now()
 			Expect(c.Patch(ctx, &exporter, patch)).To(Succeed())
 
-			touch(ctx, "invalid") // a reconcile makes CloudNativePG ask for the status
+			// Each touch is a reconcile that makes CloudNativePG ask for the status, in case the plugin's cache lagged.
 			Eventually(func(g Gomega, ctx SpecContext) {
+				_, err := framework.Touch(ctx, c, key(cname), fmt.Sprint("invalid-", time.Now().UnixNano()))
+				g.Expect(err).NotTo(HaveOccurred())
 				st := status(g, ctx)
 				g.Expect(st.ExporterState).To(Equal("invalid"))
 				g.Expect(st.Message).To(ContainSubstring("exclude.queries[0]"))
@@ -1378,8 +1400,9 @@ func describeMode(m mode) {
 			current.Spec = valid.Spec
 			Expect(c.Patch(ctx, &current, restore)).To(Succeed())
 
-			touch(ctx, "restored")
 			Eventually(func(g Gomega, ctx SpecContext) {
+				_, err := framework.Touch(ctx, c, key(cname), fmt.Sprint("restored-", time.Now().UnixNano()))
+				g.Expect(err).NotTo(HaveOccurred())
 				st := status(g, ctx)
 				g.Expect(st.ExporterState).To(Equal("ok"))
 				g.Expect(st.Message).To(BeEmpty())

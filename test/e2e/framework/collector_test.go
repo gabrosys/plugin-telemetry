@@ -3,6 +3,7 @@ package framework_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -99,6 +100,21 @@ var _ = Describe("CollectorReader", func() {
 		Expect(got).To(HaveLen(2))
 		Expect(offsets["b"]).To(Equal([]int{0}))
 		Expect(offsets["a"]).To(Equal([]int{0, len(lineAt2)}))
+	})
+
+	It("skips the complete lines written before SkipExisting and reads the line then in progress", func(ctx SpecContext) {
+		files["a"] = lineAt2 + lineAt3[:10]
+		reader.SetLineEnd(func(_ context.Context, p *corev1.Pod) (int, error) {
+			return strings.LastIndexByte(files[p.UID], '\n') + 1, nil
+		})
+		Expect(reader.SkipExisting(ctx)).To(Succeed())
+
+		files["a"] = lineAt2 + lineAt3
+		got, err := reader.Since(ctx, time.Time{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].Time).To(BeTemporally("==", time.Unix(3, 0)))
+		Expect(offsets["a"]).To(Equal([]int{len(lineAt2)}))
 	})
 
 	It("reports no running pod", func(ctx SpecContext) {

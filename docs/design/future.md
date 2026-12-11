@@ -4,7 +4,7 @@ The plugin exports metrics only. This file holds what is known about the other t
 
 ## Logs
 
-- CNPG `main` gained OTLP log export with commit `e9eec0d` ("feat(logging): export the logs via OpenTelemetry"), which is in v1.31.0-rc1. No stable release has it; v1.30.2 is the latest. With it, the operator, the instance manager and PgBouncer push every record they write to stdout over OTLP. That includes the PostgreSQL log and the `wal-archive` and `wal-restore` output, which the instance manager forwards (CNPG `e9eec0d` `docs/src/logging.md:233-248`).
+- CNPG `main` gained OTLP log export with commit `e9eec0d` ("feat(logging): export the logs via OpenTelemetry"), which is in v1.31.0, the first stable release to have it; v1.30.3 does not. With it, the operator, the instance manager and PgBouncer push every record they write to stdout over OTLP. That includes the PostgreSQL log and the `wal-archive` and `wal-restore` output, which the instance manager forwards (CNPG `e9eec0d` `docs/src/logging.md:233-248`).
 - CNPG configures log export only through the standard `OTEL_*` env vars, set with `spec.env` or `envFrom`. So logs work without any plugin from CNPG 1.31.0.
 - A plugin that gives one place to configure metrics and logs would have to:
   - inject the signal-specific `OTEL_EXPORTER_OTLP_LOGS_*` variables, not the generic ones; over HTTP the endpoint includes `/v1/logs`;
@@ -15,7 +15,7 @@ The plugin exports metrics only. This file holds what is known about the other t
 
 ## Traces
 
-DataDog's pg_tracing is the only extension that produces server spans on stock PostgreSQL. Its only release is v0.1.3 (March 2025), PostgreSQL 18 needs its unreleased `main`, and PostgreSQL 19 adds an argument to the planner hook that pg_tracing does not handle (read from source, not built). Sources: pg_tracing at commit `c343277` (README, `doc/pg_tracing.md`, `pg_tracing--0.1.0.sql`), the CNPG v1.30.2 docs (`imagevolume_extensions.md`, `postgresql_conf.md`, `release_notes/old/v1.27.md:515`), the PGDG apt pool, PostgreSQL 18's logging docs, and the pgsql-hackers thread on sqlcommenter and prepared statements.
+DataDog's pg_tracing is the only extension that produces server spans on stock PostgreSQL. Its only release is v0.1.3 (March 2025), PostgreSQL 18 needs its unreleased `main`, and PostgreSQL 19 adds an argument to the planner hook that pg_tracing does not handle (read from source, not built). Sources: pg_tracing at commit `c343277` (README, `doc/pg_tracing.md`, `pg_tracing--0.1.0.sql`), the CNPG v1.30.3 docs (`imagevolume_extensions.md`, `postgresql_conf.md`, `release_notes/old/v1.27.md:515`), the PGDG apt pool, PostgreSQL 18's logging docs, and the pgsql-hackers thread on sqlcommenter and prepared statements.
 
 The supported path is correlation: `query_id` and `application_name` in CNPG's JSON logs, and sqlcommenter comments in logged SQL. pg_tracing would be an opt-in demo behind a span-source interface. The other options fail on CNPG today. postgres_otel_api needs a patched core at HEAD. OBI needs BPF, PERFMON and SYS_PTRACE or root, which CNPG's PostgreSQL container does not get, and propagates no PostgreSQL context. Trace context in the wire protocol cannot come before PostgreSQL 20.
 

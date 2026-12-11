@@ -145,6 +145,8 @@ var _ = Describe("the API requests of the exporters' watches", Ordered, func() {
 		exporter.Spec.Metrics.QuerySets = []string{watchSet}
 		Expect(c.Create(ctx, exporter)).To(Succeed())
 
+		reader := framework.NewCollectorReader(cfg)
+		Expect(reader.SkipExisting(ctx)).To(Succeed())
 		keys := make([]client.ObjectKey, watchSidecars)
 		for i := range keys {
 			keys[i] = client.ObjectKey{Namespace: ns.Name, Name: fmt.Sprintf("w-%02d", i)}
@@ -172,7 +174,6 @@ var _ = Describe("the API requests of the exporters' watches", Ordered, func() {
 			cluster.Spec.Plugins = framework.PeerCluster(ns.Name, key.Name, env.PostgresImage).Spec.Plugins
 			Expect(c.Patch(ctx, &cluster, patch)).To(Succeed())
 		}
-		reader := framework.NewCollectorReader(cfg)
 		Eventually(func(ctx SpecContext) (int, error) {
 			lines, err := reader.Since(ctx, time.Time{})
 			if err != nil {

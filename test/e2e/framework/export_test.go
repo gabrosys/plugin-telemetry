@@ -21,6 +21,11 @@ func NewCollectorReaderWith(
 	return r
 }
 
+// SetLineEnd replaces how r finds the offset past the last complete line of a Pod's file.
+func (r *CollectorReader) SetLineEnd(end func(ctx context.Context, pod *corev1.Pod) (int, error)) {
+	r.end = end
+}
+
 // SampleUsageWith runs the sampling loop over a fake clock and a fake read.
 func SampleUsageWith(
 	ctx context.Context,

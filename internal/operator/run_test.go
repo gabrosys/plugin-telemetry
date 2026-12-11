@@ -204,9 +204,9 @@ var _ = Describe("Run", func() {
 	}
 
 	// start runs Run on a new address when freeAddress was taken in the meantime.
-	start := func() {
+	start := func(parent context.Context) {
 		var ctx context.Context
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx, cancel = context.WithCancel(parent)
 		done = make(chan error, 1)
 		go func() {
 			defer GinkgoRecover()
@@ -296,7 +296,7 @@ var _ = Describe("Run", func() {
 	})
 
 	It("does not listen before the sidecar image is known", func() {
-		start()
+		start(context.Background())
 		Consistently(listening, 500*time.Millisecond, 50*time.Millisecond).Should(BeFalse())
 		close(waiter.ready)
 		close(caches.synced)
@@ -305,7 +305,7 @@ var _ = Describe("Run", func() {
 
 	It("registers an informer for all seven cached kinds before it listens", func() {
 		close(waiter.ready)
-		start()
+		start(context.Background())
 		Eventually(caches.kinds, 5*time.Second).Should(ConsistOf(
 			"*v1.Cluster", "*v1alpha1.TelemetryExporter",
 			"*v1.ServiceAccount", "*v1.Role", "*v1.RoleBinding", "*v1.Secret", "*v1.ConfigMap",
@@ -315,7 +315,7 @@ var _ = Describe("Run", func() {
 
 	It("does not listen before the caches have synced", func() {
 		close(waiter.ready)
-		start()
+		start(context.Background())
 		Consistently(listening, 500*time.Millisecond, 50*time.Millisecond).Should(BeFalse())
 		close(caches.synced)
 		Eventually(listening, 5*time.Second, 50*time.Millisecond).Should(BeTrue())
@@ -325,7 +325,7 @@ var _ = Describe("Run", func() {
 		BeforeEach(func() {
 			close(waiter.ready)
 			close(caches.synced)
-			start()
+			start(context.Background())
 			Eventually(listening, 5*time.Second, 50*time.Millisecond).Should(BeTrue())
 		})
 
@@ -404,7 +404,7 @@ var _ = Describe("Run", func() {
 		It("rejects TLS 1.2", func() {
 			cfg := goodTLS()
 			cfg.MinVersion = tls.VersionTLS12
-			cfg.MaxVersion = tls.VersionTLS12
+			cfg.MaxVersion = tls.VersionTLS12 //nolint:gosec // a TLS 1.2 client, which the server must refuse
 			Expect(handshake(cfg)).To(MatchError(ContainSubstring("tls: protocol version not supported")))
 		})
 	})
@@ -423,7 +423,7 @@ var _ = Describe("Run", func() {
 			release = sync.OnceFunc(func() { close(blocking.release) })
 			DeferCleanup(release)
 			close(caches.synced)
-			start()
+			start(context.Background())
 			Eventually(listening, 5*time.Second, 50*time.Millisecond).Should(BeTrue())
 
 			conn, err := dial(goodTLS())
@@ -468,7 +468,7 @@ var _ = Describe("Run", func() {
 	It("stops when the context ends", func() {
 		close(waiter.ready)
 		close(caches.synced)
-		start()
+		start(context.Background())
 		Eventually(listening, 5*time.Second, 50*time.Millisecond).Should(BeTrue())
 		cancel()
 		Eventually(done, 5*time.Second).Should(Receive(BeNil()))
@@ -498,17 +498,7 @@ var _ = Describe("Run", func() {
 			return append([]string(nil), msgs...)
 		}
 
-		ctx, c := context.WithCancel(logr.NewContext(context.Background(), sink))
-		cancel = c
-		done = make(chan error, 1)
-		go func() {
-			done <- operator.Run(ctx, operator.Options{
-				ServerAddress:  address(),
-				ServerCertPath: pki.serverCert,
-				ServerKeyPath:  pki.serverKey,
-				ClientCAPath:   pki.clientCert,
-			}, waiter, deps())
-		}()
+		start(logr.NewContext(context.Background(), sink))
 
 		Eventually(logged, 5*time.Second).Should(Equal([]string{"waiting for the sidecar image"}))
 		close(waiter.ready)
@@ -518,7 +508,7 @@ var _ = Describe("Run", func() {
 
 	It("returns nil when the context ends while it waits for the caches", func() {
 		close(waiter.ready)
-		start()
+		start(context.Background())
 		Eventually(caches.kinds, 5*time.Second).ShouldNot(BeEmpty())
 		cancel()
 		Eventually(done, 5*time.Second).Should(Receive(BeNil()))
@@ -526,7 +516,7 @@ var _ = Describe("Run", func() {
 	})
 
 	It("returns nil when the context ends before the image is known", func() {
-		start()
+		start(context.Background())
 		cancel()
 		Eventually(done, 5*time.Second).Should(Receive(BeNil()))
 		done <- nil

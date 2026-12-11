@@ -618,8 +618,10 @@ var _ = Describe("admission policy", Ordered, ContinueOnFailure, func() {
 		}
 		createAsAdmin(ctx, binding)
 
-		err := patchAs(ctx, binding, types.MergePatchType, labelPatch, metav1.PatchOptions{DryRun: dryRun})
-		Expect(err).To(deniedBy(subjectsRule))
+		// RBAC may not yet resolve the new Role the binding refers to.
+		Eventually(func(ctx SpecContext) error {
+			return patchAs(ctx, binding, types.MergePatchType, labelPatch, metav1.PatchOptions{DryRun: dryRun})
+		}).WithContext(ctx).WithTimeout(timeout).WithPolling(time.Second).Should(deniedBy(subjectsRule))
 	})
 
 	It("denies a Role with * verbs", func(ctx SpecContext) {

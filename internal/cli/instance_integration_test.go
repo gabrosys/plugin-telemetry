@@ -103,6 +103,8 @@ events:
 	}, NodeTimeout(time.Minute))
 
 	It("runs each event query once as a first run and prints its records", func(ctx SpecContext) {
+		// A first run reads back one interval plus tolerance from the server's time; the row stays inside it.
+		Expect(server.Exec(ctx, "UPDATE cli_events SET ts = now() - interval '10 seconds' WHERE msg = 'in'")).To(Succeed())
 		out, err := execute(ctx, "instance", "test", "--config", config)
 		Expect(err).NotTo(HaveOccurred())
 

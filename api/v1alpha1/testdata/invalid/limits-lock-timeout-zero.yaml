@@ -1,4 +1,4 @@
-# want: lockTimeout must be more than 0s
+# want: lockTimeout must be at least 1ms
 apiVersion: telemetry.gabrosys.github.io/v1alpha1
 kind: TelemetryExporter
 metadata:

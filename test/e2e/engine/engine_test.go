@@ -75,6 +75,17 @@ var eventsOnly = map[string]bool{
 	"pgotlp_last_event_export_success_timestamp_seconds": true,
 }
 
+// logsOnly are the catalogue metrics reported only with a logs block configured, which this suite has none of.
+var logsOnly = map[string]bool{
+	"pgotlp_log_lines_total":                           true,
+	"pgotlp_log_records_dropped_total":                 true,
+	"pgotlp_log_queue_bytes":                           true,
+	"pgotlp_log_files":                                 true,
+	"pgotlp_log_lag_bytes":                             true,
+	"pgotlp_log_read_errors_total":                     true,
+	"pgotlp_last_log_export_success_timestamp_seconds": true,
+}
+
 // marshalShapes writes one metric per line, so the golden file diffs by metric.
 func marshalShapes(shapes []otlp.Shape) []byte {
 	GinkgoHelper()
@@ -299,7 +310,7 @@ var _ = Describe("the engine", Ordered, ContinueOnFailure, func() {
 			if m.Component != selfmetrics.ComponentEngine && m.Component != selfmetrics.ComponentExport {
 				continue
 			}
-			if !failureOnly[m.Name] && !eventsOnly[m.Name] {
+			if !failureOnly[m.Name] && !eventsOnly[m.Name] && !logsOnly[m.Name] {
 				want = append(want, m.Name)
 			}
 		}

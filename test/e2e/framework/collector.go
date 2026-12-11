@@ -75,9 +75,11 @@ type CollectorReader struct {
 	offsets map[types.UID]int
 	lines   []otlp.Line
 
-	// pods lists the collector Pods and read returns a Pod's file from a byte offset; tests replace them.
+	// pods lists the collector Pods, read returns a Pod's file from a byte offset and end returns the offset past
+	// its last complete line; tests replace them.
 	pods func(ctx context.Context) ([]corev1.Pod, error)
 	read func(ctx context.Context, pod *corev1.Pod, offset int) (string, error)
+	end  func(ctx context.Context, pod *corev1.Pod) (int, error)
 }
 
 // NewCollectorReader returns a reader of the collector Pods' files.
@@ -85,8 +87,35 @@ func NewCollectorReader(cfg *rest.Config) *CollectorReader {
 	r := &CollectorReader{cfg: cfg, offsets: map[types.UID]int{}}
 	r.pods = r.listPods
 	r.read = r.tail
+	r.end = r.lineEnd
 
 	return r
+}
+
+// SkipExisting moves past the complete lines each running collector Pod has written and drops the lines read so
+// far, so Since returns only what is written from now on and the line then in progress. Safe for concurrent use.
+func (r *CollectorReader) SkipExisting(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pods, err := r.pods(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range pods {
+		pod := &pods[i]
+		if pod.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		end, err := r.end(ctx, pod)
+		if err != nil {
+			return err
+		}
+		r.offsets[pod.UID] = max(r.offsets[pod.UID], end)
+	}
+	r.lines = nil
+
+	return nil
 }
 
 // Since reads what each running collector Pod wrote since the last call and returns every line read so far whose
@@ -163,4 +192,21 @@ func (r *CollectorReader) tail(ctx context.Context, pod *corev1.Pod, offset int)
 	}
 
 	return out, nil
+}
+
+// lineEnd returns the byte offset past the last complete line of pod's collector file, counted inside the Pod.
+func (r *CollectorReader) lineEnd(ctx context.Context, pod *corev1.Pod) (int, error) {
+	name := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}
+	// The file only grows, so its first n lines stay those wc counted.
+	script := `n=$(wc -l < "$1") && head -n "$n" "$1" | wc -c`
+	out, stderr, err := Exec(ctx, r.cfg, name, collectorReader, []string{"sh", "-c", script, "sh", collectorFile})
+	if err != nil {
+		return 0, fmt.Errorf("measure the collector file of %s: %w: %s", name, err, strings.TrimSpace(stderr))
+	}
+	end, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("parse the collector file length of %s: %w", name, err)
+	}
+
+	return end, nil
 }

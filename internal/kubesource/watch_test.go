@@ -204,12 +204,13 @@ var _ = Describe("Snapshot", func() {
 			return true, nil, apierrors.NewInternalError(errors.New("etcd is down"))
 		})
 		start := time.Now()
-		_, err := snapshot(500 * time.Millisecond)
-		Expect(time.Since(start)).To(BeNumerically(">=", 400*time.Millisecond))
+		_, err := snapshot(2 * time.Second)
+		Expect(time.Since(start)).To(BeNumerically(">=", 1900*time.Millisecond))
 		Expect(err).To(MatchError(engine.ErrNotReady))
 		Expect(err).To(MatchError(context.DeadlineExceeded))
 		Expect(err).To(MatchError(ContainSubstring("etcd is down")))
-		Expect(err).To(MatchError(ContainSubstring("configmap envcm")))
+		// spec.monitoring names mon-cm, so its watch starts once the Cluster syncs, without the exporter.
+		Expect(err).To(MatchError(ContainSubstring("configmap mon-cm")))
 	})
 
 	It("returns one context error promptly when ctx has ended", func() {

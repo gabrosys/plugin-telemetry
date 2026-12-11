@@ -307,8 +307,9 @@ var _ = Describe("SQL built-ins", func() {
 
 		It("the wal_* metrics equal CNPG's values in one transaction", func(ctx SpecContext) {
 			Expect(server.Exec(ctx, "SELECT pg_stat_reset_shared('wal')")).To(Succeed())
+			// The forced flush publishes the INSERT's WAL stats before psql returns.
 			Expect(server.Exec(ctx, "CREATE TABLE IF NOT EXISTS public.wal_probe (a int); "+
-				"INSERT INTO public.wal_probe SELECT generate_series(1, 5000)")).To(Succeed())
+				"INSERT INTO public.wal_probe SELECT generate_series(1, 5000); SELECT pg_stat_force_next_flush()")).To(Succeed())
 
 			conn, release, err := pool.AcquireNow(ctx, "postgres")
 			Expect(err).NotTo(HaveOccurred())

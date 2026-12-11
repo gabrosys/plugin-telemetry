@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.4](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.3...v0.8.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update golang:1.27.5-trixie docker digest to 0927a69 ([#57](https://github.com/gabrosys/plugin-telemetry/issues/57)) ([7f026df](https://github.com/gabrosys/plugin-telemetry/commit/7f026df28925b97726f46edd8525fcf0c582e587))
+* **deps:** update module google.golang.org/grpc to v1.86.0 ([#58](https://github.com/gabrosys/plugin-telemetry/issues/58)) ([44bb3f1](https://github.com/gabrosys/plugin-telemetry/commit/44bb3f1e511e6c14d856256645be945e3c8edef4))
+
 ## [0.8.3](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.2...v0.8.3) (2026-12-11)
 
 

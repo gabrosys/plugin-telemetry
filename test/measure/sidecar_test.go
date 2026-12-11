@@ -19,6 +19,8 @@ import (
 const (
 	sidecarWorkingSetMax = 41943040 // 40 MiB
 	sidecarCPUMax        = 10000000 // 10m
+	clusterReadyWithin   = 5 * time.Minute
+	firstExportWithin    = 3 * time.Minute
 	usageEvery           = 15 * time.Second
 	usageWindow          = 10 * time.Minute
 	warmup               = 5 * time.Minute
@@ -54,13 +56,14 @@ var _ = Describe("the sidecar with CNPG's default queries", Ordered, func() {
 		Expect(c.Create(ctx, measuredExporter(ns.Name))).To(Succeed())
 		key := client.ObjectKey{Namespace: ns.Name, Name: "sidecar"}
 		cluster := framework.PeerCluster(ns.Name, key.Name, env.PostgresImage)
+		reader := framework.NewCollectorReader(cfg)
+		Expect(reader.SkipExisting(ctx)).To(Succeed())
 		Expect(c.Create(ctx, cluster)).To(Succeed())
 		Eventually(func(ctx SpecContext) (bool, error) {
 			return framework.ClusterReady(ctx, c, key)
-		}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(statePoll).Should(BeTrue(), "cluster ready")
+		}).WithContext(ctx).WithTimeout(clusterReadyWithin).WithPolling(statePoll).Should(BeTrue(), "cluster ready")
 
 		podKey := types.NamespacedName{Namespace: ns.Name, Name: key.Name + "-1"}
-		reader := framework.NewCollectorReader(cfg)
 		var firstOK time.Time
 		Eventually(func(ctx SpecContext) (bool, error) {
 			lines, err := reader.Since(ctx, time.Time{})
@@ -72,7 +75,7 @@ var _ = Describe("the sidecar with CNPG's default queries", Ordered, func() {
 			firstOK = p.Time
 
 			return ok, nil
-		}).WithContext(ctx).WithTimeout(3*time.Minute).WithPolling(statePoll).Should(BeTrue(), "first export")
+		}).WithContext(ctx).WithTimeout(firstExportWithin).WithPolling(statePoll).Should(BeTrue(), "first export")
 		Expect(framework.WaitUntil(ctx, firstOK.Add(warmup))).To(Succeed())
 
 		var pod corev1.Pod
@@ -109,5 +112,5 @@ var _ = Describe("the sidecar with CNPG's default queries", Ordered, func() {
 		Expect(m.WorkingSetBytes.Max).To(BeNumerically("<=", sidecarWorkingSetMax), "max working set")
 		Expect(m.MeanCPUNanoCores).To(BeNumerically("<=", sidecarCPUMax), "mean CPU")
 		Expect(m.RestartsAfter).To(Equal(m.RestartsBefore), "sidecar restarts")
-	}, SpecTimeout(20*time.Minute))
+	}, SpecTimeout(clusterReadyWithin+firstExportWithin+warmup+usageWindow+5*time.Minute))
 })

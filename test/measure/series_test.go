@@ -97,13 +97,14 @@ var _ = Describe("the telemetry container at maxSeriesTotal 50000", Ordered, fun
 		exporter.Spec.Metrics.QuerySets = []string{"synthetic"}
 		Expect(c.Create(ctx, exporter)).To(Succeed())
 		key := client.ObjectKey{Namespace: ns.Name, Name: "series"}
+		reader := framework.NewCollectorReader(cfg)
+		Expect(reader.SkipExisting(ctx)).To(Succeed())
 		Expect(c.Create(ctx, framework.PeerCluster(ns.Name, key.Name, env.PostgresImage))).To(Succeed())
 		Eventually(func(ctx SpecContext) (bool, error) {
 			return framework.ClusterReady(ctx, c, key)
 		}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(statePoll).Should(BeTrue(), "cluster ready")
 
 		podKey := types.NamespacedName{Namespace: ns.Name, Name: key.Name + "-1"}
-		reader := framework.NewCollectorReader(cfg)
 		Eventually(func(ctx SpecContext) (bool, error) {
 			lines, err := reader.Since(ctx, time.Time{})
 			if err != nil {

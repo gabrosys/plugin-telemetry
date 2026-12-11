@@ -138,7 +138,9 @@ func measureEvents(ctx SpecContext, shape eventShape) {
 	Expect(c.Create(ctx, syntheticSet(ns.Name))).To(Succeed())
 	Expect(c.Create(ctx, eventSet(ns.Name, connections, shape))).To(Succeed())
 	Expect(c.Create(ctx, exporter)).To(Succeed())
-	key := client.ObjectKey{Namespace: ns.Name, Name: "events"}
+	key := client.ObjectKey{Namespace: ns.Name, Name: shape.name}
+	reader := framework.NewCollectorReader(cfg)
+	Expect(reader.SkipExisting(ctx)).To(Succeed())
 	Expect(c.Create(ctx, framework.PeerCluster(ns.Name, key.Name, env.PostgresImage))).To(Succeed())
 	Eventually(func(ctx SpecContext) (bool, error) {
 		return framework.ClusterReady(ctx, c, key)
@@ -147,11 +149,10 @@ func measureEvents(ctx SpecContext, shape eventShape) {
 	// A run that doesn't fit is dropped whole, so a full queue holds more than maxQueuedBytes - maxBytesPerRun.
 	fullFrom := float64(limits.MaxQueuedBytes - limits.MaxBytesPerRun)
 	podKey := types.NamespacedName{Namespace: ns.Name, Name: key.Name + "-1"}
-	reader := framework.NewCollectorReader(cfg)
 	Eventually(func(g Gomega, ctx SpecContext) {
 		lines, err := reader.Since(ctx, time.Time{})
 		g.Expect(err).NotTo(HaveOccurred())
-		lines = otlp.ForResource(lines, "k8s.pod.name", podKey.Name)
+		lines = otlp.ForResource(otlp.ForResource(lines, "k8s.namespace.name", ns.Name), "k8s.pod.name", podKey.Name)
 		series, ok := otlp.Last(lines, "pgotlp_series", nil)
 		g.Expect(ok).To(BeTrue(), "pgotlp_series")
 		g.Expect(series.Value).To(BeNumerically(">=", seriesFloor), "series")
@@ -173,7 +174,7 @@ func measureEvents(ctx SpecContext, shape eventShape) {
 
 	lines, err := reader.Since(ctx, start)
 	Expect(err).NotTo(HaveOccurred())
-	lines = otlp.ForResource(lines, "k8s.pod.name", podKey.Name)
+	lines = otlp.ForResource(otlp.ForResource(lines, "k8s.namespace.name", ns.Name), "k8s.pod.name", podKey.Name)
 	m := eventsMeasurement{
 		CNPGVersion: env.CNPGVersion, MaxQueuedBytes: limits.MaxQueuedBytes, MaxBytesPerRun: limits.MaxBytesPerRun, MaxConnections: connections,
 		QueueFullDrops: counterDelta(lines, eventDropped, map[string]string{"reason": "queue_full"}),

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.3](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.2...v0.8.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update pgotlp and dependencies ([#52](https://github.com/gabrosys/plugin-telemetry/issues/52)) ([e707d69](https://github.com/gabrosys/plugin-telemetry/commit/e707d69034d437fb76613d353641041d74277e6d))
+
 ## [0.8.2](https://github.com/gabrosys/plugin-telemetry/compare/v0.8.1...v0.8.2) (2026-12-10)
 
 

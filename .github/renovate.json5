@@ -79,5 +79,12 @@
       ],
       prBodyNotes: ['README.md and docs/runbook.md may name this version: update them in this PR.'],
     },
+    {
+      // CI fails until the catalogue is regenerated; the hosted app runs only its own approved post-upgrade commands.
+      matchPackageNames: ['github.com/gabrosys/pgotlp'],
+      prBodyNotes: [
+        'Run `make generate` and commit `docs/self-metrics.md` in this PR. Dispatch the engine e2e suite: it expects every catalogue metric that its configuration produces.',
+      ],
+    },
   ],
 }

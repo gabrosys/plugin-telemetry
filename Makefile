@@ -28,7 +28,7 @@ KIND_VERSION := v0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
 KUBECTL_VERSION := v1.37.4
 # renovate: datasource=github-releases depName=cert-manager/cert-manager
-CERT_MANAGER_VERSION := v1.21.3
+CERT_MANAGER_VERSION := v1.22.0
 # renovate: datasource=github-releases depName=cert-manager/cmctl
 CMCTL_VERSION := v2.6.2
 KIND_NODE_IMAGE := kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5

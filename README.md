@@ -91,7 +91,7 @@ The kind targets deploy the plugin with `hack/deploy.sh`, which needs `perl`.
 
 ## Releases
 
-release-please opens a release PR with the next semantic version, derived from Conventional Commits. Merging it tags the release and pushes the image to a private ghcr.io package.
+release-please opens a release PR with the next semantic version, derived from Conventional Commits. The release workflow merges it by itself, tags the release and pushes the image to a private ghcr.io package.
 
 ## Trademarks
 

@@ -44,7 +44,7 @@ KIND_CLUSTER ?= plugin-telemetry-$(subst .,-,$(CNPG_VERSION))
 CNPG_VERSION ?= v1.30.3
 # PostgreSQL major of the operand image: 18 or 19.
 PG_MAJOR ?= 18
-POSTGRES18_IMAGE := ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28
+POSTGRES18_IMAGE := ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:0da7b865df2a9fdc1f62db9c919c9ba3598aa817e76f45d4eff7b5f457e6bb61
 POSTGRES19_IMAGE := ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
 POSTGRES_IMAGE ?= $(POSTGRES$(PG_MAJOR)_IMAGE)
 ifeq ($(POSTGRES_IMAGE),)
